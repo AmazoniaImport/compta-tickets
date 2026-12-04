@@ -119,12 +119,13 @@ def process_message(conn, account_id: int, m: dict) -> int:
         cur = conn.execute(
             """INSERT OR IGNORE INTO expenses
                (account_id, message_id, email_subject, email_from, email_to, date, vendor, amount_ttc, amount_ht,
-                vat, vat_rate, currency, category, invoice_number, payment_method, attachment, extraction)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                vat, vat_rate, currency, category, invoice_number, payment_method, event_name, event_date, quantity, attachment, extraction)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (account_id, m["message_id"], m["subject"], m["from"], m["to"][:200], data.get("date"), data.get("vendor"),
              data.get("amount_ttc"), data.get("amount_ht"), data.get("vat"), data.get("vat_rate"),
              data.get("currency") or "EUR", data.get("category"), data.get("invoice_number"),
-             data.get("payment_method"), att or "", data.get("engine")),
+             data.get("payment_method"), data.get("event_name"), data.get("event_date"), data.get("quantity"),
+             att or "", data.get("engine")),
         )
         created += cur.rowcount
     return created

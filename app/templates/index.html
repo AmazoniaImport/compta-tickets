@@ -20,14 +20,14 @@
 {% if use_claude %}Extraction IA activée{% else %}Extraction par règles (IA désactivée){% endif %}</span></form>
 </div>
 <div class="card">
-<table><thead><tr><th>Date</th><th>Fournisseur</th><th>Catégorie</th><th>Compte</th><th class="n">HT</th><th class="n">TVA</th><th class="n">TTC</th><th>Statut</th><th></th></tr></thead><tbody>
+<table><thead><tr><th>Date</th><th>Fournisseur</th><th>Catégorie</th><th>Événement</th><th>Compte</th><th class="n">HT</th><th class="n">TVA</th><th class="n">TTC</th><th>Statut</th><th></th></tr></thead><tbody>
 {% for r in rows %}<tr class="{{ r.status }}">
 <td>{{ r.date or "?" }}</td><td><a href="/depense/{{ r.id }}">{{ r.vendor or "?" }}</a><div class="muted">{{ (r.email_subject or "")[:70] }}</div></td>
-<td>{{ r.category }}</td><td class="muted">{{ (r.email_to or "")[:40] }}</td>
+<td>{{ r.category }}</td><td>{{ r.event_name or "" }}{% if r.event_date %}<div class="muted">{{ r.event_date }}{% if r.quantity %} · {{ r.quantity }} billet{{ "s" if r.quantity > 1 }}{% endif %}</div>{% elif r.quantity %}<div class="muted">{{ r.quantity }} billet{{ "s" if r.quantity > 1 }}</div>{% endif %}</td><td class="muted">{{ (r.email_to or "")[:40] }}</td>
 <td class="n">{{ r.amount_ht|eur }}</td><td class="n">{{ r.vat|eur }}</td><td class="n"><b>{{ r.amount_ttc|eur }}</b></td>
 <td><span class="pill {{ r.status }}">{{ {"a_valider":"À valider","valide":"Validé","ignore":"Ignoré"}[r.status] }}</span></td>
 <td>{% if r.attachment %}<a href="/piece/{{ r.attachment }}" target="_blank" title="Pièce jointe">📎</a>{% endif %}</td></tr>
-{% else %}<tr><td colspan="9" class="muted">Aucune dépense. Ajoutez une boîte mail dans « Boîtes mail » puis lancez une relève.</td></tr>{% endfor %}
+{% else %}<tr><td colspan="10" class="muted">Aucune dépense. Ajoutez une boîte mail dans « Boîtes mail » puis lancez une relève.</td></tr>{% endfor %}
 </tbody></table></div>
 {% if by_cat %}<div class="card"><h3 style="margin-top:0">Par catégorie</h3><table>
 {% for c in by_cat %}<tr><td>{{ c.category }}</td><td class="n">{{ c.n }}</td><td class="n">{{ c.ttc|eur }}</td></tr>{% endfor %}</table></div>{% endif %}

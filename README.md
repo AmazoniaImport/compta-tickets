@@ -13,6 +13,8 @@ Application web qui relève tes boîtes mail en IMAP, repère les factures, tick
 5. **Validation** : chaque dépense arrive « À valider ». Tu corriges si besoin, tu valides, ou tu l'ignores.
 6. **Export** : CSV (séparateur `;`, compatible Excel) filtrable par mois, catégorie, statut.
 
+Pour les billets de concert, l’app relève aussi l’événement, sa date et le nombre de billets (colonnes dédiées dans le tableau et l’export).
+
 La colonne « Compte » affiche l'adresse destinataire, pratique avec un domaine catch-all (mailcow) qui reçoit les achats de plusieurs comptes.
 
 ## Installation sur le VPS (Docker)

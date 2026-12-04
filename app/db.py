@@ -35,6 +35,9 @@ CREATE TABLE IF NOT EXISTS expenses (
     category TEXT,
     invoice_number TEXT,
     payment_method TEXT,
+    event_name TEXT,
+    event_date TEXT,
+    quantity INTEGER,
     notes TEXT,
     attachment TEXT,
     extraction TEXT,
@@ -62,6 +65,17 @@ def get():
         conn.close()
 
 
+MIGRATIONS = [
+    "ALTER TABLE expenses ADD COLUMN event_name TEXT",
+    "ALTER TABLE expenses ADD COLUMN event_date TEXT",
+    "ALTER TABLE expenses ADD COLUMN quantity INTEGER",
+]
+
+
 def init():
     with get() as c:
         c.executescript(SCHEMA)
+        cols = {r[1] for r in c.execute("PRAGMA table_info(expenses)")}
+        for m in MIGRATIONS:
+            if m.split("COLUMN ")[1].split()[0] not in cols:
+                c.execute(m)

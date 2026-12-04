@@ -46,3 +46,17 @@ def test_detection():
     assert extract.is_purchase_email("Votre facture", "Montant : 12,00 €", [])
     assert extract.is_purchase_email("Document", "", ["Facture_2026.pdf"])
     assert not extract.is_purchase_email("Nos nouveautés de l'hiver", "Découvrez la collection", [])
+
+
+def test_concert_fields():
+    t = """Confirmation de commande n° 98765432
+    Événement : Angèle - Accor Arena Paris
+    Date de l'événement : 14/03/2027 à 20h00
+    Quantité : 2
+    Total TTC 156,40 €
+    Commande passée le 04/12/2026"""
+    r = extract.extract_rules(t, "Vos billets Ticketmaster", "Ticketmaster <noreply@ticketmaster.fr>")
+    assert r["event_name"].startswith("Angèle - Accor Arena")
+    assert r["event_date"] == "2027-03-14" and r["quantity"] == 2
+    assert r["amount_ttc"] == 156.4 and r["category"] == "Billetterie"
+    assert r["date"] == "2026-12-04"

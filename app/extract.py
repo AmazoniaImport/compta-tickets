@@ -189,8 +189,28 @@ def extract_rules(text: str, subject: str = "", sender: str = "", email_date: Op
             pay = v
             break
     vendor = vendor_from_sender(sender)
+    qty = None
+    mq = re.search(r"\b(\d{1,2})\s*(?:x\s*)?(?:billets?|places?|e-?tickets?|tickets?)\b", full, re.I) or \
+        re.search(r"(?:quantit[ée]|qt[ée]|nombre de billets)\s*:?\s*(\d{1,2})\b", full, re.I)
+    if mq:
+        qty = int(mq.group(1))
+    event = None
+    me = re.search(r"(?:[ée]v[ée]nement|spectacle|concert|event|artiste)\s*:\s*([^\n]{3,80})", full, re.I)
+    if me:
+        event = me.group(1).strip()
+    event_date = None
+    md = re.search(r"(?:date\s*(?:de\s*l'|du\s*)?(?:[ée]v[ée]nement|concert|spectacle|repr[ée]sentation)|event\s*date)\s*:?\s*([^\n]{4,60})", full, re.I)
+    if md:
+        event_date = find_date(md.group(1))
+    # Date d'achat : on exclut la date de l'événement, et une date postérieure à la réception de l'e-mail
+    purchase_date = find_date(full.replace(md.group(0), " ") if md else full)
+    if not purchase_date or (email_date and purchase_date > email_date):
+        purchase_date = email_date or purchase_date
     return {
-        "date": find_date(full) or email_date,
+        "event_name": event,
+        "event_date": event_date,
+        "quantity": qty,
+        "date": purchase_date,
         "vendor": vendor,
         "amount_ttc": ttc,
         "amount_ht": ht,
@@ -216,11 +236,14 @@ CLAUDE_SCHEMA = {
         "vat_rate": {"type": ["number", "null"]},
         "currency": {"type": "string"},
         "category": {"type": "string", "enum": config.CATEGORIES},
-        "invoice_number": {"type": ["string", "null"]},
+        "invoice_number": {"type": ["string", "null"], "description": "N° de facture ou de commande"},
         "payment_method": {"type": ["string", "null"]},
+        "event_name": {"type": ["string", "null"], "description": "Pour des billets : artiste / nom du concert ou spectacle, et lieu"},
+        "event_date": {"type": ["string", "null"], "description": "Pour des billets : date de l'événement AAAA-MM-JJ (différente de la date d'achat)"},
+        "quantity": {"type": ["integer", "null"], "description": "Nombre de billets ou d'articles"},
     },
     "required": ["is_purchase", "date", "vendor", "amount_ttc", "amount_ht", "vat", "vat_rate",
-                 "currency", "category", "invoice_number", "payment_method"],
+                 "currency", "category", "invoice_number", "payment_method", "event_name", "event_date", "quantity"],
     "additionalProperties": False,
 }
 
@@ -232,7 +255,8 @@ def extract_claude(text: str, subject: str, sender: str, email_date: Optional[st
 
     client = anthropic.Anthropic()
     prompt = (
-        "Voici un e-mail reçu par un professionnel français. Extrais les données comptables de l'achat. "
+        "Voici un e-mail reçu par un professionnel français qui achète notamment des billets de concert. "
+        "Extrais les données comptables de l'achat (et, s'il s'agit de billets, l'événement, sa date et le nombre de billets). "
         "Montants en nombre décimal (point), sans symbole. Si une donnée est absente, mets null. "
         f"Date de réception de l'e-mail : {email_date or 'inconnue'}.\n\n"
         f"Expéditeur : {sender}\nObjet : {subject}\n\n---\n{text[:30000]}"

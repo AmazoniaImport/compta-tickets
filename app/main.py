@@ -96,8 +96,8 @@ def _filters(month: str | None, status: str | None, category: str | None, q: str
     if category:
         where.append("category=?"); args.append(category)
     if q:
-        where.append("(vendor LIKE ? OR email_subject LIKE ? OR email_to LIKE ? OR invoice_number LIKE ?)")
-        args += [f"%{q}%"] * 4
+        where.append("(vendor LIKE ? OR email_subject LIKE ? OR email_to LIKE ? OR invoice_number LIKE ? OR event_name LIKE ?)")
+        args += [f"%{q}%"] * 5
     return (" WHERE " + " AND ".join(where)) if where else "", args
 
 
@@ -136,12 +136,15 @@ def _num(v: str):
 def expense_save(eid: int, date_: str = Form("", alias="date"), vendor: str = Form(""), amount_ttc: str = Form(""),
                  amount_ht: str = Form(""), vat: str = Form(""), vat_rate: str = Form(""), category: str = Form("Autre"),
                  invoice_number: str = Form(""), payment_method: str = Form(""), notes: str = Form(""),
+                 event_name: str = Form(""), event_date: str = Form(""), quantity: str = Form(""),
                  status: str = Form("valide")):
     with db.get() as c:
         c.execute("""UPDATE expenses SET date=?, vendor=?, amount_ttc=?, amount_ht=?, vat=?, vat_rate=?, category=?,
-                     invoice_number=?, payment_method=?, notes=?, status=? WHERE id=?""",
+                     invoice_number=?, payment_method=?, notes=?, event_name=?, event_date=?, quantity=?,
+                     status=? WHERE id=?""",
                   (date_ or None, vendor, _num(amount_ttc), _num(amount_ht), _num(vat), _num(vat_rate), category,
-                   invoice_number, payment_method, notes, status, eid))
+                   invoice_number, payment_method, notes, event_name or None, event_date or None,
+                   int(quantity) if quantity.strip().isdigit() else None, status, eid))
     return RedirectResponse("/?status=a_valider" if status == "valide" else "/", status_code=303)
 
 
@@ -171,11 +174,12 @@ async def new_expense_post(file: UploadFile | None = File(None), texte: str = Fo
     d = extract.extract(text, "", "", date.today().isoformat(), fdata, ftype)
     with db.get() as c:
         cur = c.execute("""INSERT INTO expenses (account_id, message_id, date, vendor, amount_ttc, amount_ht, vat, vat_rate,
-                           category, invoice_number, payment_method, attachment, extraction)
-                           VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                           category, invoice_number, payment_method, event_name, event_date, quantity, attachment, extraction)
+                           VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                         (secrets.token_hex(8), d.get("date"), d.get("vendor") or "", d.get("amount_ttc"), d.get("amount_ht"),
                          d.get("vat"), d.get("vat_rate"), d.get("category"), d.get("invoice_number"),
-                         d.get("payment_method"), att, d.get("engine")))
+                         d.get("payment_method"), d.get("event_name"), d.get("event_date"), d.get("quantity"),
+                         att, d.get("engine")))
         eid = cur.lastrowid
     return RedirectResponse(f"/depense/{eid}", status_code=303)
 
@@ -196,13 +200,13 @@ def export_csv(month: str | None = None, status: str | None = None, category: st
     buf = io.StringIO()
     buf.write("﻿")
     wr = csv.writer(buf, delimiter=";")
-    wr.writerow(["Date", "Fournisseur", "Catégorie", "N° pièce", "HT", "TVA", "Taux TVA", "TTC", "Devise",
+    wr.writerow(["Date", "Fournisseur", "Catégorie", "Événement", "Date événement", "Nb billets", "N° pièce", "HT", "TVA", "Taux TVA", "TTC", "Devise",
                  "Paiement", "Compte destinataire", "Statut", "Notes", "Pièce jointe"])
     fr = lambda v: "" if v is None else f"{v:.2f}".replace(".", ",")
     for r in rows:
         if r["status"] == "ignore" and status != "ignore":
             continue
-        wr.writerow([r["date"], r["vendor"], r["category"], r["invoice_number"], fr(r["amount_ht"]), fr(r["vat"]),
+        wr.writerow([r["date"], r["vendor"], r["category"], r["event_name"], r["event_date"], r["quantity"], r["invoice_number"], fr(r["amount_ht"]), fr(r["vat"]),
                      r["vat_rate"] or "", fr(r["amount_ttc"]), r["currency"], r["payment_method"], r["email_to"],
                      r["status"], r["notes"], r["attachment"]])
     name = f"depenses_{month or 'toutes'}.csv"

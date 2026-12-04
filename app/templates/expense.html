@@ -12,6 +12,9 @@
 <div class="row"><label>Catégorie<select name="category">{% for c in categories %}<option {% if c==e.category %}selected{% endif %}>{{ c }}</option>{% endfor %}</select></label>
 <label>N° de pièce<input name="invoice_number" value="{{ e.invoice_number or '' }}"></label>
 <label>Paiement<input name="payment_method" value="{{ e.payment_method or '' }}"></label></div>
+<div class="row"><label>Événement / concert<input name="event_name" value="{{ e.event_name or '' }}"></label>
+<label>Date de l'événement<input type="date" name="event_date" value="{{ e.event_date or '' }}"></label>
+<label>Nb de billets<input name="quantity" value="{{ e.quantity if e.quantity is not none else '' }}"></label></div>
 <label>Notes<textarea name="notes" rows="2">{{ e.notes or '' }}</textarea></label>
 <input type="hidden" name="status" value="valide">
 <button class="btn">✓ Valider</button> <a class="btn sec" href="/">Retour</a>
