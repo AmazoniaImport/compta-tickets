@@ -5,7 +5,7 @@
 </div>
 <div class="split">
   <form method="post" class="card">
-    {% if e.email_subject %}<p class="muted small" style="margin-top:0">✉️ {{ e.email_subject }}{% if e.email_from %}<br>De {{ e.email_from }}{% endif %}{% if e.email_to %} → {{ e.email_to|addr }}{% endif %}</p>{% endif %}
+    {% if e.email_subject %}<p class="muted small" style="margin-top:0">✉️ {{ e.email_subject }}{% if e.email_from %}<br>De {{ e.email_from }}{% endif %}{% if e.email_to %} → {{ e.email_to|addr }}{% endif %}{% if master(e.account_id) %}<br>Boîte principale : {{ master(e.account_id) }}{% endif %}</p>{% endif %}
     <fieldset><legend>Achat</legend>
       <div class="form-grid">
         <label>Date d'achat<input type="date" name="date" value="{{ e.date or '' }}"></label>

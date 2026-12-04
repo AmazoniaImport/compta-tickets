@@ -34,7 +34,7 @@
       <td><a href="/depense/{{ r.id }}" class="cell-main" style="color:inherit">{{ r.vendor or '?' }}</a>{% if r.attachment %} <span class="muted" title="Pièce jointe">📎</span>{% endif %}
         <div class="cell-sub">{{ r.event_name|event or r.email_subject or '' }}</div></td>
       <td class="hide-m"><span class="pill">{{ r.category }}</span></td>
-      <td class="hide-m cell-sub">{{ r.email_to|addr }}</td>
+      <td class="hide-m cell-sub">{{ r.email_to|addr }}{% if master(r.account_id) and master(r.account_id) != r.email_to|addr %}<br><span class="muted small">boîte : {{ master(r.account_id) }}</span>{% endif %}</td>
       <td class="n hide-m">{{ r.amount_ht|eur }}</td><td class="n hide-m">{{ r.vat|eur }}</td><td class="n"><b>{{ r.amount_ttc|eur }}</b></td>
       <td><span class="pill {{ r.status }}">{{ STATUS_LABELS[r.status] }}</span></td></tr>{% endfor %}</tbody>
   </table></div>

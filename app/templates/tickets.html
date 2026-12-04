@@ -24,7 +24,7 @@
       <td class="n">{{ r.quantity or '' }}</td><td class="n">{{ r.amount_ttc|eur }}{% if r|orig %}<br><span class="muted small">{{ (r|orig).split(' · ')[0] }}</span>{% endif %}</td>
       <td class="n hide-m">{% if r.resale_price is not none %}{{ r.resale_price|eur }}{% if r.resale_platform %}<div class="cell-sub">{{ r.resale_platform }}</div>{% endif %}{% else %}<a href="/depense/{{ r.id }}" class="small">Saisir</a>{% endif %}</td>
       <td class="n">{% if m is not none %}<b style="color:{{ 'var(--good)' if m >= 0 else 'var(--bad)' }}">{{ m|eur }}</b>{% endif %}</td>
-      <td class="hide-m cell-sub">{{ r.email_to|addr }}</td></tr>{% endfor %}</tbody></table></div>
+      <td class="hide-m cell-sub">{{ r.email_to|addr }}{% if master(r.account_id) and master(r.account_id) != r.email_to|addr %}<br><span class="muted small">boîte : {{ master(r.account_id) }}</span>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
   {% else %}<div class="empty">{{ icon('ticket') }}<div>Aucun billet dans cette vue.</div></div>{% endif %}
 </div>
 {% if syncing %}<script>setTimeout(()=>location.reload(),3000)</script>{% endif %}

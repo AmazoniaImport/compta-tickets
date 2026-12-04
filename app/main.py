@@ -87,6 +87,18 @@ def _addr(v):
 
 
 templates.env.filters["addr"] = _addr
+
+
+def _master(account_id):
+    """Boîte mail principale (IMAP) qui a reçu le billet."""
+    if not account_id:
+        return ""
+    with db.get() as c:
+        r = c.execute("SELECT username, label FROM accounts WHERE id=?", (account_id,)).fetchone()
+    return (r["username"] or r["label"] or "") if r else ""
+
+
+templates.env.globals["master"] = _master
 templates.env.filters["seats"] = seats_mod.loads
 templates.env.filters["seat_label"] = seats_mod.label
 
