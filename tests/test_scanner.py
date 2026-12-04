@@ -1,0 +1,89 @@
+import os, sys, tempfile
+from email.message import EmailMessage
+os.environ.setdefault("DATA_DIR", tempfile.mkdtemp())
+os.environ["USE_CLAUDE"] = "0"
+from cryptography.fernet import Fernet
+os.environ.setdefault("SECRET_KEY", Fernet.generate_key().decode())
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from app import config
+config.SECRET_KEY = os.environ["SECRET_KEY"]; config.USE_CLAUDE = False
+from app import crypto, db, imap_sync
+
+
+def _mail(uid, subject, sender, body, date="Mon, 02 Nov 2026 10:00:00 +0100"):
+    m = EmailMessage(); m["From"] = sender; m["To"] = f"achat{uid}@seatside.net"; m["Subject"] = subject
+    m["Date"] = date; m["Message-ID"] = f"<s{uid}@x>"; m.set_content(body)
+    return m.as_bytes()
+
+
+MAILS = {
+    1: _mail(1, "Vos billets pour Orelsan", "Ticketmaster <noreply@ticketmaster.fr>", "Commande 123. 2 billets. Montant total : 110,00 €"),
+    # pas de montant ni de mot-clé d'achat : ignoré par la relève auto, importé par le scanner
+    2: _mail(2, "Vos e-billets sont prêts", "Dice <hello@dice.fm>", "Tes billets sont dans l'app."),
+    3: _mail(3, "Newsletter de la semaine", "Shop <news@shop.fr>", "Promo"),
+    4: _mail(4, "Réservation confirmée : Angèle", "See Tickets <no@seetickets.com>", "Total 89,00 €"),
+}
+
+
+class FakeIMAP:
+    literal = None
+    def __init__(self, *a, **k): pass
+    def login(self, u, p): pass
+    def select(self, f, readonly=False): return "OK", [b"4"]
+    def response(self, c): return c, [b"1"]
+    def logout(self): pass
+    def uid(self, cmd, *args):
+        import email as em
+        if cmd == "SEARCH":
+            args = [a for a in args if a is not None]
+            if args[:2] == ["CHARSET", "UTF-8"]:
+                key, val = args[2], self.literal.decode()
+            else:
+                key, val = args[0], args[1].strip('"') if len(args) > 1 else ""
+            out = []
+            for u, raw in MAILS.items():
+                h = em.message_from_bytes(raw)
+                from email.header import decode_header, make_header
+                if key == "SUBJECT" and val.lower() in str(make_header(decode_header(h["Subject"]))).lower(): out.append(u)
+                elif key == "FROM" and val.lower() in h["From"].lower(): out.append(u)
+                elif key in ("SINCE", "BEFORE"): out.append(u)
+            return "OK", [" ".join(map(str, out)).encode()]
+        u = int(args[0])
+        if "HEADER.FIELDS" in args[1]:
+            raw = MAILS[u].split(b"\n\n")[0] + b"\n\n"
+            return "OK", [(b"x", raw), b")"]
+        return "OK", [(b"x", MAILS[u]), b")"]
+
+
+def test_scan_and_import(monkeypatch):
+    monkeypatch.setattr(imap_sync.imaplib, "IMAP4_SSL", FakeIMAP)
+    db.init()
+    with db.get() as c:
+        c.execute("INSERT INTO accounts (label,host,username,password_enc) VALUES ('s','h','u',?)", (crypto.encrypt("p"),))
+        aid = c.execute("SELECT last_insert_rowid()").fetchone()[0]
+    r = imap_sync.scan(aid, ["billets", "Réservation"], "2026-01-01", None, "")
+    assert r.get("error") is None, r
+    assert sorted(i["uid"] for i in r["items"]) == [1, 2, 4]
+    r2 = imap_sync.scan(aid, ["billets"], None, None, "dice")
+    assert [i["uid"] for i in r2["items"]] == [2]
+    s = imap_sync.import_uids(aid, [1, 2, 4])
+    assert s == {"lus": 3, "depenses": 3}, s
+    with db.get() as c:
+        rows = {r["message_id"]: dict(r) for r in c.execute("SELECT * FROM expenses WHERE account_id=?", (aid,))}
+    assert all(r["category"] == "Billetterie" for r in rows.values())
+    assert rows["<s1@x>"]["amount_ttc"] == 110.0 and rows["<s1@x>"]["quantity"] == 2
+    assert rows["<s2@x>"]["amount_ttc"] is None  # importé quand même, montant à compléter
+    # second scan : marqués « déjà importé », et ré-import sans doublon
+    r3 = imap_sync.scan(aid, ["billets", "Réservation"])
+    assert all(i["already"] for i in r3["items"])
+    assert imap_sync.import_uids(aid, [1])["depenses"] == 0
+
+
+def test_subject_rules_in_auto_sync(monkeypatch):
+    db.init()
+    db.set_setting("subject_rules", "e-billets")
+    with db.get() as c:
+        n = imap_sync.process_message(c, 1, imap_sync.parse_message(_mail(9, 'Tes e-billets Dice', 'Dice <a@dice.fm>', 'Dans l app.')))
+        n3 = imap_sync.process_message(c, 1, imap_sync.parse_message(MAILS[3]))
+    assert n == 1 and n3 == 0
+    db.set_setting("subject_rules", "")

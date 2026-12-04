@@ -1,0 +1,57 @@
+{% extends "base.html" %}{% block body %}
+<div class="head"><div><h1>Scanner la boîte mail</h1><div class="sub">Retrouve tes commandes de billets par sujet d'e-mail et importe-les en un clic</div></div></div>
+{% if last_import %}<div class="alert {{ 'warn' if 'cours' in last_import else ('err' if 'erreur' in last_import else 'ok') }}">{{ icon('check') }}<div>{{ last_import }}{% if 'cours' not in last_import %} <a href="/billets">Voir les billets →</a>{% endif %}</div></div>{% endif %}
+{% if not accounts %}
+<div class="card"><div class="empty">{{ icon('inbox') }}<div>Ajoute d'abord une boîte mail dans <a href="/reglages">Réglages</a>.</div></div></div>
+{% else %}
+<form method="post" action="/scanner" class="card">
+  <div class="form-grid">
+    <label>Boîte mail<select name="account_id">{% for a in accounts %}<option value="{{ a.id }}" {{ 'selected' if a.id == form.account_id }}>{{ a.label }} ({{ a.username }})</option>{% endfor %}</select></label>
+    <label>Depuis le<input type="date" name="since" value="{{ form.since }}"></label>
+    <label>Jusqu'au<input type="date" name="before" value="{{ form.before }}"></label>
+    <label>Expéditeur contient (optionnel)<input name="sender" value="{{ form.sender }}" placeholder="ticketmaster.fr"></label>
+  </div>
+  <label>Le sujet contient l'un de ces textes (un par ligne)<textarea name="subjects" rows="5">{{ form.subjects }}</textarea></label>
+  <div class="small muted" style="margin:6px 0 12px">Suggestions :
+    {% for s in ["Confirmation de commande", "Vos billets", "Votre commande", "Your tickets", "Order confirmation", "E-ticket", "Ticketmaster", "See Tickets", "Dice", "Fnac Spectacles", "Billet"] %}<a href="#" onclick="addTerm('{{ s }}');return false" class="pill info" style="margin:2px">+ {{ s }}</a>{% endfor %}
+  </div>
+  <label style="display:flex;gap:8px;align-items:center;margin-bottom:14px"><input type="checkbox" name="remember" value="1" {{ 'checked' if form.remember }} style="width:auto;min-height:auto">
+    Mémoriser ces sujets : les prochains e-mails qui correspondent seront importés automatiquement comme billets à chaque relève</label>
+  <button class="btn">{{ icon('search') }}Chercher</button>
+</form>
+{% if rules %}<p class="muted small">Sujets mémorisés pour la relève automatique : {{ rules|join(' · ') }}.
+  <form method="post" action="/scanner/regles" style="display:inline"><button class="btn ghost sm">Ne plus les utiliser</button></form></p>{% endif %}
+
+{% if result %}
+<div class="card" style="margin-top:16px">
+  {% if result.error %}<div class="alert err">{{ icon('alert') }}<div>{{ result.error }}</div></div>{% endif %}
+  {% if result['items'] %}
+  {% set new = result['items']|rejectattr('already')|list %}
+  <form method="post" action="/scanner/importer">
+    <input type="hidden" name="account_id" value="{{ form.account_id }}">
+    <div class="card-head"><h2>{{ result.total }} e-mail{{ 's' if result.total > 1 }} trouvé{{ 's' if result.total > 1 }}{% if result.total > result['items']|length %} (500 premiers affichés){% endif %}</h2>
+      <span class="muted small">{{ new|length }} nouveau{{ 'x' if new|length > 1 }}, {{ result['items']|length - new|length }} déjà importé{{ 's' if result['items']|length - new|length > 1 }}</span></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;margin-bottom:12px">
+      <label style="width:220px">Importer comme<select name="category"><option>Billetterie</option><option>Marchandises</option><option>Autre</option></select></label>
+      <button class="btn">{{ icon('download') }}Importer la sélection</button>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th style="width:28px"><input type="checkbox" checked onclick="document.querySelectorAll('input[name=uids]:not(:disabled)').forEach(c=>c.checked=this.checked)" style="width:auto;min-height:auto"></th>
+        <th>Date</th><th>Sujet</th><th class="hide-m">Expéditeur</th><th></th></tr></thead>
+      <tbody>{% for it in result['items'] %}<tr class="{{ 'ignore' if it.already }}">
+        <td><input type="checkbox" name="uids" value="{{ it.uid }}" {{ 'disabled' if it.already else 'checked' }} style="width:auto;min-height:auto"></td>
+        <td style="white-space:nowrap">{{ it.date|fdate }}</td>
+        <td><div class="cell-main">{{ it.subject }}</div><div class="cell-sub">{{ it.to }}</div></td>
+        <td class="hide-m cell-sub">{{ it.from }}</td>
+        <td>{% if it.already %}<span class="pill good">déjà importé</span>{% endif %}</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </form>
+  {% elif not result.error %}<div class="empty">{{ icon('inbox') }}<div>Aucun e-mail ne correspond. Essaie d'autres mots du sujet ou une période plus large.</div></div>{% endif %}
+</div>
+{% endif %}
+{% endif %}
+<script>
+function addTerm(t){const ta=document.querySelector('textarea[name=subjects]');const l=ta.value.split('\n').map(s=>s.trim()).filter(Boolean);if(!l.includes(t))l.push(t);ta.value=l.join('\n');}
+{% if syncing %}setTimeout(()=>location.reload(),3000);{% endif %}
+</script>
+{% endblock %}

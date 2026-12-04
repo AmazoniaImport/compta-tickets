@@ -90,7 +90,7 @@ def test_web(monkeypatch):
         for url in ["/", "/?periode=mois", "/?periode=trimestre", "/?periode=annee", "/?periode=tout", "/depenses",
                     "/depenses?status=a_valider&q=Paul", f"/depense/{eid}", f"/depense/{tid}", "/billets", "/billets?vue=vendus",
                     "/billets?vue=invendus", "/billets?vue=passes", "/compta", "/compta?annee=2026&par=mois", "/reglages",
-                    "/reglages?tab=apparence", "/reglages?tab=app", "/reglages?tab=ia", "/reglages?tab=securite", "/nouvelle", "/api/statut"]:
+                    "/reglages?tab=apparence", "/reglages?tab=app", "/reglages?tab=ia", "/reglages?tab=securite", "/nouvelle", "/api/statut", "/scanner"]:
             r = cl.get(url)
             assert r.status_code == 200, url
         assert "100" in cl.get("/billets?vue=vendus").text  # marge 320-20-200

@@ -23,6 +23,7 @@
       <a href="/" class="{{ 'on' if nav=='dashboard' }}">{{ icon('home') }}Tableau de bord</a>
       <a href="/depenses" class="{{ 'on' if nav=='expenses' }}">{{ icon('list') }}Dépenses{% if to_check_count %}<span class="badge">{{ to_check_count }}</span>{% endif %}</a>
       <a href="/billets" class="{{ 'on' if nav=='tickets' }}">{{ icon('ticket') }}Billets</a>
+      <a href="/scanner" class="{{ 'on' if nav=='scanner' }}">{{ icon('search') }}Scanner la boîte</a>
       <a href="/compta" class="{{ 'on' if nav=='compta' }}">{{ icon('book') }}Compta & TVA</a>
       <a href="/reglages" class="{{ 'on' if nav=='settings' }}">{{ icon('settings') }}Réglages</a>
     </nav>

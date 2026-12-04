@@ -1,5 +1,6 @@
 {% extends "base.html" %}{% block body %}
-<div class="head"><div><h1>Billets</h1><div class="sub">Achats de billetterie, stock et reventes</div></div></div>
+<div class="head"><div><h1>Billets</h1><div class="sub">Achats de billetterie, stock et reventes</div></div>
+  <a class="btn" href="/scanner">{{ icon('search') }}Scanner ma boîte</a></div>
 <div class="grid g-kpi">
   <div class="card kpi"><div class="label">Commandes</div><div class="value">{{ s.n }}</div><div class="foot">{{ s.billets }} billet{{ 's' if s.billets != 1 }} · {{ s.cout|eur0 }}</div></div>
   <div class="card kpi"><div class="label">Revendus</div><div class="value">{{ s.vendus or 0 }}</div><div class="foot">{{ s.ventes|eur0 }} de ventes</div></div>

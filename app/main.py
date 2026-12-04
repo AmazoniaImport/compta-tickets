@@ -365,6 +365,55 @@ def export_csv(month: str | None = None, status: str | None = None, category: st
                          out, f"depenses_{month or 'toutes'}.csv")
 
 
+# ---------- Scanner ----------
+
+DEFAULT_SUBJECTS = ["Confirmation de commande", "Vos billets", "Votre commande", "Your tickets",
+                    "Order confirmation", "E-ticket", "Ticketmaster", "Billet"]
+
+
+@app.get("/scanner", response_class=HTMLResponse)
+def scanner(request: Request):
+    with db.get() as c:
+        accounts = c.execute("SELECT id, label, username FROM accounts WHERE active=1").fetchall()
+    rules = imap_sync.subject_rules()
+    return render(request, "scanner.html", dict(accounts=accounts, result=None, form={
+        "account_id": accounts[0]["id"] if accounts else None, "subjects": "\n".join(rules or DEFAULT_SUBJECTS),
+        "since": f"{date.today().year}-01-01", "before": "", "sender": "", "remember": bool(rules)},
+        rules=rules, last_import=db.get_setting("last_import"), syncing=_sync_lock.locked(), nav="scanner"))
+
+
+@app.post("/scanner", response_class=HTMLResponse)
+def scanner_run(request: Request, account_id: int = Form(...), subjects: str = Form(""), since: str = Form(""),
+                before: str = Form(""), sender: str = Form(""), remember: str = Form("")):
+    terms = [t.strip() for t in subjects.replace(",", "\n").splitlines() if t.strip()]
+    if remember:
+        db.set_setting("subject_rules", "\n".join(terms))
+    result = imap_sync.scan(account_id, terms, since or None, before or None, sender.strip()) if terms else \
+        {"error": "Indique au moins un sujet à chercher.", "items": []}
+    with db.get() as c:
+        accounts = c.execute("SELECT id, label, username FROM accounts WHERE active=1").fetchall()
+    return render(request, "scanner.html", dict(accounts=accounts, result=result, form=dict(
+        account_id=account_id, subjects="\n".join(terms), since=since, before=before, sender=sender, remember=bool(remember)),
+        rules=imap_sync.subject_rules(), last_import=db.get_setting("last_import"), syncing=_sync_lock.locked(), nav="scanner"))
+
+
+@app.post("/scanner/importer")
+async def scanner_import(request: Request):
+    form = await request.form()
+    account_id = int(form.get("account_id"))
+    uids = [int(u) for u in form.getlist("uids") if str(u).isdigit()]
+    if uids:
+        db.set_setting("last_import", f"Import de {len(uids)} e-mail(s) en cours…")
+        _background(imap_sync.import_uids, account_id, uids, form.get("category") or "Billetterie")
+    return RedirectResponse("/scanner?import=1", status_code=303)
+
+
+@app.post("/scanner/regles")
+def scanner_rules_clear():
+    db.set_setting("subject_rules", "")
+    return RedirectResponse("/scanner", status_code=303)
+
+
 # ---------- Billets ----------
 
 @app.get("/billets", response_class=HTMLResponse)

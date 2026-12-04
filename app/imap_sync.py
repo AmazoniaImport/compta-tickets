@@ -92,10 +92,26 @@ def _save_attachment(account_id: int, att: dict) -> str:
     return rel
 
 
-def process_message(conn, account_id: int, m: dict) -> int:
-    """Crée les dépenses pour un e-mail. Renvoie le nombre de dépenses créées."""
+def subject_rules() -> list[str]:
+    """Sujets mémorisés : tout e-mail dont le sujet en contient un est importé comme billet."""
+    raw = db.get_setting("subject_rules", "") or ""
+    return [r.strip() for r in raw.splitlines() if r.strip()]
+
+
+def matches_rules(subject: str, rules: list[str]) -> bool:
+    low = (subject or "").lower()
+    return any(r.lower() in low for r in rules)
+
+
+def process_message(conn, account_id: int, m: dict, force_category: str | None = None) -> int:
+    """Crée les dépenses pour un e-mail. Renvoie le nombre de dépenses créées.
+
+    force_category : import demandé explicitement (scanner ou sujet mémorisé) ; on saute la détection
+    automatique et on range la dépense dans cette catégorie."""
     names = [a["name"] for a in m["attachments"]]
-    if not extract.is_purchase_email(m["subject"], m["body"], names):
+    if force_category is None and matches_rules(m["subject"], subject_rules()):
+        force_category = "Billetterie"
+    if force_category is None and not extract.is_purchase_email(m["subject"], m["body"], names):
         return 0
     pdfs = [a for a in m["attachments"] if a["type"] == "application/pdf" or a["name"].lower().endswith(".pdf")]
     sources = []
@@ -112,10 +128,13 @@ def process_message(conn, account_id: int, m: dict) -> int:
     created = 0
     for text, att, fdata, ftype in sources:
         data = extract.extract(text, m["subject"], m["from"], m["date"], fdata, ftype)
-        if data.get("is_purchase") is False:
-            continue
-        if data.get("amount_ttc") is None and not att:
-            continue  # pas de montant ni de pièce : on ignore
+        if force_category:
+            data["category"] = force_category
+        else:
+            if data.get("is_purchase") is False:
+                continue
+            if data.get("amount_ttc") is None and not att:
+                continue  # pas de montant ni de pièce : on ignore
         cur = conn.execute(
             """INSERT OR IGNORE INTO expenses
                (account_id, message_id, email_subject, email_from, email_to, date, vendor, amount_ttc, amount_ht,
@@ -188,3 +207,93 @@ def test_connection(host: str, port: int, username: str, password: str, folder: 
         return None if typ == "OK" else f"Dossier introuvable : {folder}"
     except Exception as e:
         return str(e)
+
+
+# ---------- Scanner : recherche par sujet ----------
+
+def _search_term(imap, key: str, value: str) -> set[int]:
+    """UID SEARCH <key> <value>, en UTF-8 si le texte contient des accents."""
+    try:
+        if value.isascii():
+            typ, data = imap.uid("SEARCH", None, key, '"' + value.replace('"', "") + '"')
+        else:
+            imap.literal = value.encode("utf-8")
+            typ, data = imap.uid("SEARCH", "CHARSET", "UTF-8", key)
+    except imaplib.IMAP4.error:
+        return set()
+    if typ != "OK" or not data or not data[0]:
+        return set()
+    return {int(u) for u in data[0].split()}
+
+
+def scan(account_id: int, subjects: list[str], since: str | None = None, before: str | None = None,
+         sender: str = "", limit: int = 500) -> dict:
+    """Cherche les e-mails dont le sujet contient l'un des termes. Ne modifie rien, renvoie un aperçu."""
+    with db.get() as conn:
+        acc = conn.execute("SELECT * FROM accounts WHERE id=?", (account_id,)).fetchone()
+        known = {r[0] for r in conn.execute("SELECT message_id FROM expenses WHERE account_id=?", (account_id,))}
+    if not acc:
+        return {"error": "Boîte introuvable", "items": []}
+    try:
+        imap = imaplib.IMAP4_SSL(acc["host"], acc["port"], timeout=60)
+        imap.login(acc["username"], crypto.decrypt(acc["password_enc"]))
+        typ, _ = imap.select(f'"{acc["folder"]}"', readonly=True)
+        if typ != "OK":
+            raise RuntimeError(f"Dossier introuvable : {acc['folder']}")
+        found: set[int] = set()
+        for term in subjects:
+            found |= _search_term(imap, "SUBJECT", term)
+        if sender:
+            found &= _search_term(imap, "FROM", sender)
+        if since or before:
+            crit = []
+            if since:
+                crit += ["SINCE", datetime.fromisoformat(since).strftime("%d-%b-%Y")]
+            if before:
+                crit += ["BEFORE", (datetime.fromisoformat(before) + timedelta(days=1)).strftime("%d-%b-%Y")]
+            typ, data = imap.uid("SEARCH", None, *crit)
+            found &= {int(u) for u in (data[0] or b"").split()} if typ == "OK" else set()
+        uids = sorted(found, reverse=True)
+        total = len(uids)
+        items = []
+        for uid in uids[:limit]:
+            typ, msg_data = imap.uid("FETCH", str(uid), "(BODY.PEEK[HEADER.FIELDS (SUBJECT FROM DATE MESSAGE-ID TO)])")
+            raw = next((p[1] for p in msg_data if isinstance(p, tuple)), None)
+            if not raw:
+                continue
+            h = email.message_from_bytes(raw)
+            try:
+                d = parsedate_to_datetime(h.get("Date")).date().isoformat()
+            except Exception:
+                d = None
+            mid = h.get("Message-ID") or ""
+            items.append({"uid": uid, "subject": _dh(h.get("Subject")), "from": _dh(h.get("From")),
+                          "to": _dh(h.get("To")), "date": d, "already": mid in known})
+        imap.logout()
+        return {"items": items, "total": total}
+    except Exception as e:
+        return {"error": str(e), "items": []}
+
+
+def import_uids(account_id: int, uids: list[int], category: str = "Billetterie") -> dict:
+    """Importe les e-mails choisis dans le scanner, sans repasser par la détection automatique."""
+    stats = {"lus": 0, "depenses": 0}
+    with db.get() as conn:
+        acc = conn.execute("SELECT * FROM accounts WHERE id=?", (account_id,)).fetchone()
+        try:
+            imap = imaplib.IMAP4_SSL(acc["host"], acc["port"], timeout=60)
+            imap.login(acc["username"], crypto.decrypt(acc["password_enc"]))
+            imap.select(f'"{acc["folder"]}"', readonly=True)
+            for uid in uids:
+                typ, msg_data = imap.uid("FETCH", str(uid), "(BODY.PEEK[])")
+                raw = next((p[1] for p in msg_data if isinstance(p, tuple)), None)
+                if raw:
+                    stats["lus"] += 1
+                    stats["depenses"] += process_message(conn, account_id, parse_message(raw), force_category=category)
+                    conn.commit()
+            imap.logout()
+        except Exception as e:
+            stats["error"] = str(e)
+    db.set_setting("last_import", f"{stats['depenses']} billet(s) importé(s) sur {stats['lus']} e-mail(s)"
+                   + (f" — erreur : {stats['error']}" if stats.get("error") else ""))
+    return stats
