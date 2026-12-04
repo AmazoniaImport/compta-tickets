@@ -465,7 +465,12 @@ def account_add(request: Request, label: str = Form(...), provider: str = Form("
     host = host.strip() or PRESETS.get(provider, ("", ""))[1]
     if not host:
         return settings(request, error="Indiquez le serveur IMAP.")
+    if host in ("imap.gmail.com", "imap.fastmail.com"):
+        password = password.replace(" ", "")  # les mots de passe d'application sont affichés avec des espaces
     err = imap_sync.test_connection(host, port, username.strip(), password, folder or "INBOX")
+    if err and "AUTHENTICATIONFAILED" in err.upper() and "gmail" in host:
+        err += (" — Gmail exige un mot de passe d'application de 16 lettres (myaccount.google.com/apppasswords, "
+                "validation en 2 étapes obligatoire), pas le mot de passe habituel du compte.")
     if err:
         return settings(request, error=f"Connexion impossible : {err}")
     with db.get() as c:
