@@ -62,7 +62,7 @@
     {% if d.upcoming %}<div class="list">{% for u in d.upcoming %}{% set dd = u.event_date %}
       <a class="item" href="/depense/{{ u.id }}" style="color:inherit;text-decoration:none">
         <div class="datebox"><div class="d">{{ dd[8:10]|int }}</div><div class="m">{{ ['janv','févr','mars','avr','mai','juin','juil','août','sept','oct','nov','déc'][dd[5:7]|int - 1] }}</div></div>
-        <div class="grow"><div class="cell-main">{{ u.event_name or u.vendor }}</div><div class="cell-sub">{{ u.vendor }}{% if u.quantity %} · {{ u.quantity }} billet{{ 's' if u.quantity > 1 }}{% endif %}</div></div>
+        <div class="grow"><div class="cell-main">{{ u.event_name|event or u.vendor }}</div><div class="cell-sub">{{ u.vendor }}{% if u.quantity %} · {{ u.quantity }} billet{{ 's' if u.quantity > 1 }}{% endif %}</div></div>
         <div class="right"><div>{{ u.amount_ttc|eur }}</div>{% if u.resale_price is not none %}<span class="pill good">Revendu</span>{% else %}<span class="pill">En stock</span>{% endif %}</div>
       </a>{% endfor %}</div>
     {% else %}<div class="empty">{{ icon('ticket') }}<div>Aucun concert à venir détecté.</div></div>{% endif %}

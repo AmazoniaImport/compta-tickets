@@ -77,6 +77,16 @@ def _orig(e):
 
 
 templates.env.filters["orig"] = _orig
+templates.env.filters["event"] = extract.short_event
+
+
+def _addr(v):
+    from email.utils import getaddresses
+    out = [a for _, a in getaddresses([v or ""]) if a]
+    return ", ".join(out) if out else (v or "")
+
+
+templates.env.filters["addr"] = _addr
 templates.env.filters["seats"] = seats_mod.loads
 templates.env.filters["seat_label"] = seats_mod.label
 

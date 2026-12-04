@@ -155,6 +155,24 @@ def vendor_from_sender(sender: str) -> str:
     return name.strip(" -|·") or sender
 
 
+
+def short_event(name):
+    """« AMERICAN EXPRESS PRESENTS BST HYDE PARK - CELINE DION » -> « Celine Dion BST Hyde Park »."""
+    if not name:
+        return name
+    n = re.sub(r"\s+", " ", name).strip()
+    n = re.sub(r"^.{0,60}?\b(?:presents?|pr[ée]sente(?:nt)?)\s*:?\s+", "", n, flags=re.I)
+    stripped = n != re.sub(r"\s+", " ", name).strip()
+    parts = [x.strip() for x in re.split(r"\s+[-–—]\s+", n) if x.strip()]
+    # Format Ticketmaster UK « SPONSOR PRESENTS LIEU - ARTISTE » : l'artiste d'abord
+    if len(parts) == 2 and (stripped or n.isupper()):
+        n = f"{parts[1]} {parts[0]}"
+    if n.isupper() or n.islower():
+        n = " ".join(w if (w.isupper() and not re.search(r"[AEIOUY]", w)) or re.match(r"^\d", w)
+                     else w.capitalize() for w in n.split(" "))
+    return n
+
+
 def extract_rules(text: str, subject: str = "", sender: str = "", email_date: Optional[str] = None) -> dict:
     full = f"{subject}\n{text}"
     currency = detect_currency(full)
@@ -242,7 +260,7 @@ def extract_rules(text: str, subject: str = "", sender: str = "", email_date: Op
         seat_list = [dict(seat_list[0]) for _ in range(min(qty, 40))]
     return {
         "seats": seat_list,
-        "event_name": event,
+        "event_name": short_event(event),
         "event_date": event_date,
         "quantity": qty,
         "date": purchase_date,
@@ -359,4 +377,5 @@ def extract(text: str, subject: str = "", sender: str = "", email_date: Optional
             for k, v in ai.items():
                 if v not in (None, "", []):
                     result[k] = v
+    result["event_name"] = short_event(result.get("event_name"))
     return fx.to_eur(result)

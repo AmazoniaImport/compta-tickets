@@ -40,7 +40,7 @@ Total (incl. fee)
 
 def test_ticketmaster_uk():
     r = extract.extract_rules(BODY, SUBJECT, "Ticketmaster UK <customer_support@email.ticketmaster.co.uk>", "2026-11-20")
-    assert r["event_name"] == "AMERICAN EXPRESS PRESENTS BST HYDE PARK - CELINE DION"
+    assert r["event_name"] == "Celine Dion BST Hyde Park"
     assert r["event_date"] == "2027-07-09"
     assert r["date"] == "2026-11-20"
     assert r["quantity"] == 3
@@ -65,3 +65,10 @@ def test_crlf():
     r = extract.extract_rules(BODY.replace("\n", "\r\n"), SUBJECT, "Ticketmaster UK <customer_support@email.ticketmaster.co.uk>", "2026-11-20")
     assert all("\r" not in (s["categorie"] or "") for s in r["seats"])
     assert "\r" not in (r["event_name"] or "")
+
+
+def test_short_event_et_adresse():
+    assert extract.short_event("AMERICAN EXPRESS PRESENTS BST HYDE PARK - CELINE DION") == "Celine Dion BST Hyde Park"
+    assert extract.short_event("Angèle - Accor Arena Paris") == "Angèle - Accor Arena Paris"
+    from app.main import _addr
+    assert _addr("Hide My Email <aim_codas.1k@icloud.com>") == "aim_codas.1k@icloud.com"

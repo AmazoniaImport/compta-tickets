@@ -40,6 +40,12 @@ def pdf_to_text(data: bytes) -> str:
         return ""
 
 
+def _addr_only(v):
+    from email.utils import getaddresses
+    out = [a for _, a in getaddresses([v or ""]) if a]
+    return ", ".join(out) if out else (v or "")
+
+
 def parse_message(raw: bytes) -> dict:
     msg = email.message_from_bytes(raw)
     body_plain, body_html, attachments = [], [], []
@@ -75,7 +81,7 @@ def parse_message(raw: bytes) -> dict:
         "message_id": msg.get("Message-ID") or hashlib.sha1(raw[:2000]).hexdigest(),
         "subject": _dh(msg.get("Subject")),
         "from": _dh(msg.get("From")),
-        "to": _dh(msg.get("Delivered-To") or msg.get("X-Original-To") or msg.get("To")),
+        "to": _addr_only(_dh(msg.get("Delivered-To") or msg.get("X-Original-To") or msg.get("To"))),
         "date": d,
         "body": body,
         "attachments": attachments,
@@ -271,7 +277,7 @@ def scan(account_id: int, subjects: list[str], since: str | None = None, before:
                 d = None
             mid = h.get("Message-ID") or ""
             items.append({"uid": uid, "subject": _dh(h.get("Subject")), "from": _dh(h.get("From")),
-                          "to": _dh(h.get("To")), "date": d, "already": mid in known})
+                          "to": _addr_only(_dh(h.get("To"))), "date": d, "already": mid in known})
         imap.logout()
         return {"items": items, "total": total}
     except Exception as e:
