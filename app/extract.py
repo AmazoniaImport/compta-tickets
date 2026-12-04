@@ -10,7 +10,7 @@ import unicodedata
 from datetime import date, datetime
 from typing import Optional
 
-from . import config, seats as seats_mod
+from . import config, fx, seats as seats_mod
 
 PURCHASE_KEYWORDS = [
     "facture", "invoice", "reçu", "recu", "receipt", "ticket", "votre commande",
@@ -45,7 +45,15 @@ CATEGORY_RULES = [
 ]
 
 AMOUNT = r"(-?\d{1,3}(?:[ .  ]\d{3})*(?:[.,]\d{2})|-?\d+(?:[.,]\d{2}))"
-CURRENCY = r"\s*(?:€|eur|euros?)?"
+CURRENCY = r"\s*(?:€|£|\$|eur|euros?|gbp|usd|chf)?"
+
+CUR_SYMBOLS = {"EUR": r"€|\beur\b|\beuros?\b", "GBP": r"£|\bgbp\b", "USD": r"\$|\busd\b", "CHF": r"\bchf\b"}
+
+
+def detect_currency(text: str) -> str:
+    counts = {c: len(re.findall(p, text or "", re.I)) for c, p in CUR_SYMBOLS.items()}
+    best = max(counts, key=counts.get)
+    return best if counts[best] else "EUR"
 
 
 def _norm(s: str) -> str:
@@ -78,14 +86,14 @@ def is_purchase_email(subject: str, body: str, attachment_names: list[str]) -> b
     if any(k in text for k in NEGATIVE_KEYWORDS) and not attachment_names:
         return False
     hits = sum(1 for k in PURCHASE_KEYWORDS if k in text)
-    has_money = bool(re.search(AMOUNT + r"\s*(€|eur)", text)) or "€" in text
+    has_money = bool(re.search(AMOUNT + r"\s*(€|eur)", text)) or "€" in text or "£" in text
     pdf_like = any(k in names for k in ["facture", "invoice", "receipt", "recu", "reçu", "ticket", "order"])
     return pdf_like or (hits >= 1 and has_money) or hits >= 3
 
 
 def _find_labeled_amount(text: str, labels: list[str]) -> Optional[float]:
     for label in labels:
-        for m in re.finditer(label + r"[^\d\n-]{0,40}" + AMOUNT + CURRENCY, text, re.IGNORECASE):
+        for m in re.finditer(label + r"[^\d\n-]{0,40}(?:\n[ \t]*[£$€]?[ \t]*)?" + AMOUNT + CURRENCY, text, re.IGNORECASE):
             v = parse_amount(m.group(1))
             if v is not None:
                 return v
@@ -149,8 +157,9 @@ def vendor_from_sender(sender: str) -> str:
 
 def extract_rules(text: str, subject: str = "", sender: str = "", email_date: Optional[str] = None) -> dict:
     full = f"{subject}\n{text}"
+    currency = detect_currency(full)
     ttc = _find_labeled_amount(full, [
-        r"total\s*ttc", r"montant\s*ttc", r"net\s*[àa]\s*payer", r"total\s*[àa]\s*payer",
+        r"total\s*\(incl[^)\n]*\)", r"total\s*incl", r"total\s*ttc", r"montant\s*ttc", r"net\s*[àa]\s*payer", r"total\s*[àa]\s*payer",
         r"montant\s*total", r"total\s*pay[ée]", r"montant\s*pay[ée]", r"amount\s*paid",
         r"total\s*\(ttc\)", r"grand\s*total", r"order\s*total", r"\btotal\b", r"\bmontant\b",
     ])
@@ -170,6 +179,7 @@ def extract_rules(text: str, subject: str = "", sender: str = "", email_date: Op
         ttc = round(ht + vat, 2)
     if ttc is None:
         euros = [parse_amount(x) for x in re.findall(AMOUNT + r"\s*(?:€|eur)", full, re.I)]
+        euros += [parse_amount(x) for x in re.findall(r"(?:£|\$|€)\s?" + AMOUNT, full)]
         euros = [e for e in euros if e is not None]
         if euros:
             ttc = max(euros)
@@ -191,17 +201,36 @@ def extract_rules(text: str, subject: str = "", sender: str = "", email_date: Op
     vendor = vendor_from_sender(sender)
     qty = None
     mq = re.search(r"\b(\d{1,2})[ \t]*(?:x[ \t]*)?(?:billets?|places?|e-?tickets?|tickets?)\b", full, re.I) or \
-        re.search(r"(?:quantit[ée]|qt[ée]|nombre de billets)\s*:?\s*(\d{1,2})\b", full, re.I)
+        re.search(r"(?:quantit[ée]|qt[ée]|quantity|nombre de billets)\s*:?\s*(\d{1,2})\b", full, re.I) or \
+        re.search(r"(?m)^\s*(\d{1,2})[ \t]?x[ \t]+[A-Za-z]", full)
     if mq:
         qty = int(mq.group(1))
     event = None
     me = re.search(r"(?:[ée]v[ée]nement|spectacle|concert|event|artiste)\s*:\s*([^\n]{3,80})", full, re.I)
     if me:
         event = me.group(1).strip()
+    if not event:
+        for pat in [r"your (.+?) ticket confirmation", r"your tickets? for (.+)", r"vos billets pour (.+)",
+                    r"billets? (?:pour|de) (.+?)(?: - confirmation|$)", r"(?:tickets?|billets?) confirmation[ :-]+(.+)"]:
+            ms = re.search(pat, subject or "", re.I)
+            if ms and 3 <= len(ms.group(1).strip()) <= 120:
+                event = ms.group(1).strip(" !.-")
+                break
+    if not event:
+        mo = re.search(r"(?im)^.*(?:order|commande)\s*(?:#|n[°o])[^\n]*\n\s*([^\n]{3,120})", text or "")
+        if mo and not re.match(r"^[\d£$€]", mo.group(1).strip()):
+            event = mo.group(1).strip()
     event_date = None
     md = re.search(r"(?:date\s*(?:de\s*l'|du\s*)?(?:[ée]v[ée]nement|concert|spectacle|repr[ée]sentation)|event\s*date)\s*:?\s*([^\n]{4,60})", full, re.I)
     if md:
         event_date = find_date(md.group(1))
+    if not event_date:
+        # « Fri 09 Jul 2027 - 2:00 pm », « samedi 14 mars 2027 à 20h00 » : date suivie d'une heure = date du concert
+        mt = re.search(r"(\b\d{1,2}(?:er)?[ /.-](?:\d{1,2}|[a-zéûè]{3,9}\.?)[ /.-]\d{4})[^\n\d]{0,8}\d{1,2}(?::\d{2}|h\d{0,2})\s*(?:am|pm)?",
+                       full, re.I)
+        if mt:
+            event_date = find_date(mt.group(1))
+            md = mt
     # Date d'achat : on exclut la date de l'événement, et une date postérieure à la réception de l'e-mail
     purchase_date = find_date(full.replace(md.group(0), " ") if md else full)
     if not purchase_date or (email_date and purchase_date > email_date):
@@ -209,6 +238,8 @@ def extract_rules(text: str, subject: str = "", sender: str = "", email_date: Op
     seat_list = seats_mod.extract_seats(full)
     if seat_list and all(x.get("place") and x["place"][0].isdigit() for x in seat_list):
         qty = len(seat_list)
+    elif qty and qty > 1 and len(seat_list) == 1 and seat_list[0].get("place") == "Placement libre":
+        seat_list = [dict(seat_list[0]) for _ in range(min(qty, 40))]
     return {
         "seats": seat_list,
         "event_name": event,
@@ -220,7 +251,7 @@ def extract_rules(text: str, subject: str = "", sender: str = "", email_date: Op
         "amount_ht": ht,
         "vat": vat,
         "vat_rate": rate,
-        "currency": "EUR",
+        "currency": currency,
         "category": guess_category(f"{vendor} {full}"),
         "invoice_number": inv.group(1) if inv else None,
         "payment_method": pay,
@@ -238,7 +269,7 @@ CLAUDE_SCHEMA = {
         "amount_ht": {"type": ["number", "null"]},
         "vat": {"type": ["number", "null"]},
         "vat_rate": {"type": ["number", "null"]},
-        "currency": {"type": "string"},
+        "currency": {"type": "string", "description": "Code ISO de la devise des montants (EUR, GBP, USD…)"},
         "category": {"type": "string", "enum": config.CATEGORIES},
         "invoice_number": {"type": ["string", "null"], "description": "N° de facture ou de commande"},
         "payment_method": {"type": ["string", "null"]},
@@ -328,4 +359,4 @@ def extract(text: str, subject: str = "", sender: str = "", email_date: Optional
             for k, v in ai.items():
                 if v not in (None, "", []):
                     result[k] = v
-    return result
+    return fx.to_eur(result)

@@ -83,6 +83,8 @@ MIGRATIONS = [
     "ALTER TABLE expenses ADD COLUMN resale_platform TEXT",
     "ALTER TABLE expenses ADD COLUMN sold_at TEXT",
     "ALTER TABLE expenses ADD COLUMN seats TEXT",
+    "ALTER TABLE expenses ADD COLUMN amount_orig REAL",
+    "ALTER TABLE expenses ADD COLUMN fx_rate REAL",
 ]
 
 

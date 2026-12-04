@@ -62,6 +62,21 @@ templates.env.filters["eur"] = fmt_eur
 templates.env.filters["eur0"] = lambda v: fmt_eur(v, 0)
 templates.env.filters["fdate"] = fmt_date
 templates.env.globals["STATUS_LABELS"] = STATUS_LABELS
+def _orig(e):
+    try:
+        if not e["amount_orig"] or (e["currency"] or "EUR") == "EUR":
+            return ""
+    except (KeyError, IndexError):
+        return ""
+    sym = {"GBP": "£", "USD": "$", "CHF": "CHF"}.get(e["currency"], e["currency"])
+    rate = abs(e["fx_rate"] or 0)
+    txt = f"{e['amount_orig']:,.2f}".replace(",", " ").replace(".", ",") + f" {sym}"
+    if rate:
+        txt += f" · taux {rate:.4f}".replace(".", ",") + ("" if (e["fx_rate"] or 0) > 0 else " (approx.)")
+    return txt
+
+
+templates.env.filters["orig"] = _orig
 templates.env.filters["seats"] = seats_mod.loads
 templates.env.filters["seat_label"] = seats_mod.label
 
@@ -356,12 +371,14 @@ async def new_expense_post(file: UploadFile | None = File(None), texte: str = Fo
     d = extract.extract(text, "", "", date.today().isoformat(), fdata, ftype)
     with db.get() as c:
         cur = c.execute("""INSERT INTO expenses (account_id, message_id, date, vendor, amount_ttc, amount_ht, vat, vat_rate,
-                           category, invoice_number, payment_method, event_name, event_date, quantity, seats, attachment, extraction)
-                           VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                           category, invoice_number, payment_method, event_name, event_date, quantity, seats, attachment, extraction,
+                           currency, amount_orig, fx_rate)
+                           VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                         (secrets.token_hex(8), d.get("date"), d.get("vendor") or "", d.get("amount_ttc"), d.get("amount_ht"),
                          d.get("vat"), d.get("vat_rate"), d.get("category"), d.get("invoice_number"),
                          d.get("payment_method"), d.get("event_name"), d.get("event_date"), d.get("quantity"),
-                         json.dumps(d["seats"], ensure_ascii=False) if d.get("seats") else None, att, d.get("engine")))
+                         json.dumps(d["seats"], ensure_ascii=False) if d.get("seats") else None, att, d.get("engine"),
+                         d.get("currency") or "EUR", d.get("amount_orig"), d.get("fx_rate")))
         eid = cur.lastrowid
     return RedirectResponse(f"/depense/{eid}", status_code=303)
 

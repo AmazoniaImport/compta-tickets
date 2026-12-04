@@ -16,7 +16,7 @@
         <label>Montant HT<input name="amount_ht" inputmode="decimal" value="{{ e.amount_ht if e.amount_ht is not none else '' }}"></label>
         <label>TVA<input name="vat" inputmode="decimal" value="{{ e.vat if e.vat is not none else '' }}"></label>
         <label>Taux TVA %<input name="vat_rate" inputmode="decimal" value="{{ e.vat_rate if e.vat_rate is not none else '' }}"></label>
-        <label>Montant TTC<input name="amount_ttc" inputmode="decimal" value="{{ e.amount_ttc if e.amount_ttc is not none else '' }}"></label>
+        <label>Montant TTC<input name="amount_ttc" inputmode="decimal" value="{{ e.amount_ttc if e.amount_ttc is not none else '' }}">{% if e|orig %}<span class="muted small">{{ e|orig }}</span>{% endif %}</label>
       </div>
       <div class="form-grid">
         <label>N° de pièce / commande<input name="invoice_number" value="{{ e.invoice_number or '' }}"></label>

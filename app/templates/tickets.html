@@ -21,7 +21,7 @@
         {% set sl = r.seats|seats %}{% if sl %}<div class="seat-chips">{% for st in sl[:6] %}<span class="seat">{{ st|seat_label }}</span>{% endfor %}{% if sl|length > 6 %}<span class="seat">+{{ sl|length - 6 }}</span>{% endif %}</div>
         {% else %}<div class="cell-sub" style="color:var(--warn)">Places non trouvées</div>{% endif %}</td>
       <td style="white-space:nowrap">{% if r.event_date %}{{ r.event_date|fdate }}{% if r.event_date < today and r.resale_price is none %} <span class="pill bad">passé</span>{% endif %}{% else %}<span class="muted">?</span>{% endif %}</td>
-      <td class="n">{{ r.quantity or '' }}</td><td class="n">{{ r.amount_ttc|eur }}</td>
+      <td class="n">{{ r.quantity or '' }}</td><td class="n">{{ r.amount_ttc|eur }}{% if r|orig %}<br><span class="muted small">{{ (r|orig).split(' · ')[0] }}</span>{% endif %}</td>
       <td class="n hide-m">{% if r.resale_price is not none %}{{ r.resale_price|eur }}{% if r.resale_platform %}<div class="cell-sub">{{ r.resale_platform }}</div>{% endif %}{% else %}<a href="/depense/{{ r.id }}" class="small">Saisir</a>{% endif %}</td>
       <td class="n">{% if m is not none %}<b style="color:{{ 'var(--good)' if m >= 0 else 'var(--bad)' }}">{{ m|eur }}</b>{% endif %}</td>
       <td class="hide-m cell-sub">{{ r.email_to or '' }}</td></tr>{% endfor %}</tbody></table></div>

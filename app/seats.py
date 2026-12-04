@@ -85,7 +85,13 @@ def extract_seats(text: str) -> list[dict]:
     if not seats:
         if STANDING.search(text):
             sm = STANDING.search(text)
-            seats.append({"categorie": ctx.get("categorie") or sm.group(0).capitalize(), "bloc": None, "rang": None,
+            end = text.find("\n", sm.end())
+            line = text[sm.start():end if end != -1 else len(text)]
+            line = re.split(r"\.\s|[·|,;]", line)[0].strip(" \t-:*")
+            if re.search(r"placement libre", line, re.I) and not re.match(r"placement libre", line, re.I):
+                line = re.split(r"\s*-\s*placement libre", line, flags=re.I)[0]
+            cat = line if 0 < len(line) <= 60 else sm.group(0).capitalize()
+            seats.append({"categorie": ctx.get("categorie") or cat, "bloc": None, "rang": None,
                           "place": "Placement libre", "porte": ctx.get("porte")})
         elif ctx.get("categorie"):
             seats.append({"categorie": ctx.get("categorie"), "bloc": None, "rang": None, "place": None, "porte": ctx.get("porte")})

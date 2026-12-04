@@ -139,14 +139,15 @@ def process_message(conn, account_id: int, m: dict, force_category: str | None =
         cur = conn.execute(
             """INSERT OR IGNORE INTO expenses
                (account_id, message_id, email_subject, email_from, email_to, date, vendor, amount_ttc, amount_ht,
-                vat, vat_rate, currency, category, invoice_number, payment_method, event_name, event_date, quantity, seats, attachment, extraction)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                vat, vat_rate, currency, category, invoice_number, payment_method, event_name, event_date, quantity, seats, attachment, extraction,
+                amount_orig, fx_rate)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (account_id, m["message_id"], m["subject"], m["from"], m["to"][:200], data.get("date"), data.get("vendor"),
              data.get("amount_ttc"), data.get("amount_ht"), data.get("vat"), data.get("vat_rate"),
              data.get("currency") or "EUR", data.get("category"), data.get("invoice_number"),
              data.get("payment_method"), data.get("event_name"), data.get("event_date"), data.get("quantity"),
              json.dumps(data.get("seats") or [], ensure_ascii=False) if data.get("seats") else None,
-             att or "", data.get("engine")),
+             att or "", data.get("engine"), data.get("amount_orig"), data.get("fx_rate")),
         )
         created += cur.rowcount
     return created
@@ -359,6 +360,9 @@ def reextract(expense_ids: list[int]) -> dict:
                           "invoice_number", "payment_method"):
                     if r[k] in (None, "") and d.get(k) not in (None, ""):
                         upd[k] = d[k]
+                if "amount_ttc" in upd and d.get("currency") and d["currency"] != "EUR":
+                    upd.update(currency=d["currency"], amount_orig=d.get("amount_orig"), fx_rate=d.get("fx_rate"),
+                               vat=None, vat_rate=None)
                 if upd:
                     conn.execute(f"UPDATE expenses SET {', '.join(k + '=?' for k in upd)} WHERE id=?", (*upd.values(), r["id"]))
                     stats["maj"] += 1
