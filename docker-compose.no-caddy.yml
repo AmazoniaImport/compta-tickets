@@ -1,0 +1,19 @@
+# À utiliser quand les ports 80/443 sont déjà pris par un autre proxy (ex. nginx de mailcow) :
+#   docker compose -f docker-compose.no-caddy.yml up -d --build
+# L'app écoute alors sur 127.0.0.1:8010, à placer derrière le proxy existant.
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      - COOKIE_SECURE=1
+    volumes:
+      - compta_data:/data
+    ports:
+      - "127.0.0.1:8010:8000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+volumes:
+  compta_data:

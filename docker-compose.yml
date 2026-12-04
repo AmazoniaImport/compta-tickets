@@ -4,7 +4,7 @@ services:
     restart: unless-stopped
     env_file: .env
     volumes:
-      - ./data:/data
+      - compta_data:/data
     expose:
       - "8000"
 
@@ -23,4 +23,5 @@ services:
       - app
 
 volumes:
+  compta_data:
   caddy_data:

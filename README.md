@@ -34,9 +34,9 @@ docker compose up -d --build
 L'app est ensuite sur `https://<DOMAIN>` (certificat HTTPS automatique par Caddy).
 
 Mise à jour : `git pull && docker compose up -d --build`.
-Sauvegarde : le dossier `data/` (base SQLite + pièces jointes) et le fichier `.env`.
+Sauvegarde : le volume Docker `compta_data` (base SQLite + pièces jointes) et le fichier `.env`.
 
-> Si un autre service occupe déjà les ports 80/443 sur le VPS (Nginx, Traefik…), supprime le service `caddy` du `docker-compose.yml`, publie le port de l'app (`ports: ["127.0.0.1:8000:8000"]`) et ajoute un proxy vers `127.0.0.1:8000` dans ta config existante.
+> Si un autre service occupe déjà les ports 80/443 sur le VPS (nginx de mailcow, Traefik…), lance plutôt `docker compose -f docker-compose.no-caddy.yml up -d --build` : l'app écoute sur `127.0.0.1:8010`, et tu ajoutes un proxy vers cette adresse dans la config existante.
 
 ## Paramètres IMAP
 
