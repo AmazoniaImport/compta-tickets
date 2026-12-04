@@ -72,3 +72,26 @@ def test_short_event_et_adresse():
     assert extract.short_event("Angèle - Accor Arena Paris") == "Angèle - Accor Arena Paris"
     from app.main import _addr
     assert _addr("Hide My Email <aim_codas.1k@icloud.com>") == "aim_codas.1k@icloud.com"
+
+
+def test_venue_partner_sans_place():
+    body = """You got the tickets
+ORDER # 58-22101/UK4
+AMERICAN EXPRESS PRESENTS BST HYDE PARK - CELINE DION
+Thu 08 Jul 2027 - 2:00 pm
+Hyde Park, London
+2x Venue/Partner Ticket
+Order Summary
+2x Venue/Partner Ticket
+Primary Entry + Premium Bundle - 3rd Release (Amex Presale)
+Primary Entry
+Payment Summary
+2 x Primary Entry + Premium Bundle - 3rd Release (Amex Presale)   £343.90   (£171.95 x2)
+Per Item Fees   £3.00   (£1.50 (Facility Charge) x2)
+Total (incl. fee)   £346.90
+"""
+    r = extract.extract_rules(body, "You're in! Your AMERICAN EXPRESS PRESENTS BST HYDE PARK - CELINE DION ticket confirmation",
+                              "Ticketmaster <x@icloud.com>", "2026-12-04")
+    assert r["quantity"] == 2 and r["amount_ttc"] == 346.90 and r["event_date"] == "2027-07-08"
+    assert len(r["seats"]) == 2
+    assert r["seats"][0]["categorie"] == "Primary Entry + Premium Bundle - 3rd Release (Amex Presale)"

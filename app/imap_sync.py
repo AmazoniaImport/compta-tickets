@@ -82,7 +82,7 @@ def parse_message(raw: bytes) -> dict:
         "message_id": msg.get("Message-ID") or hashlib.sha1(raw[:2000]).hexdigest(),
         "subject": _dh(msg.get("Subject")),
         "from": _dh(msg.get("From")),
-        "to": _addr_only(_dh(msg.get("Delivered-To") or msg.get("X-Original-To") or msg.get("To"))),
+        "to": _addr_only(_dh(msg.get("To") or msg.get("X-Original-To") or msg.get("Delivered-To"))),
         "date": d,
         "body": body,
         "attachments": attachments,

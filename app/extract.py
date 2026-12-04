@@ -254,6 +254,14 @@ def extract_rules(text: str, subject: str = "", sender: str = "", email_date: Op
     if not purchase_date or (email_date and purchase_date > email_date):
         purchase_date = email_date or purchase_date
     seat_list = seats_mod.extract_seats(full)
+    if not seat_list:
+        # Ticketmaster UK : « 2 x Primary Entry + Premium Bundle - 3rd Release   £343.90 » sans bloc ni siège
+        mc = re.search(r"(?im)^\s*(\d{1,2})\s*x\s+([^\n£$€]{4,80}?)\s*[£$€]\s?\d", full)
+        if mc and not re.search(r"fee|frais|charge", mc.group(2), re.I):
+            n = int(mc.group(1))
+            seat_list = [{"categorie": mc.group(2).strip(), "bloc": None, "rang": None,
+                          "place": "Placement libre", "porte": None} for _ in range(min(n, 40))]
+            qty = qty or n
     if seat_list and all(x.get("place") and x["place"][0].isdigit() for x in seat_list):
         qty = len(seat_list)
     elif qty and qty > 1 and len(seat_list) == 1 and seat_list[0].get("place") == "Placement libre":
