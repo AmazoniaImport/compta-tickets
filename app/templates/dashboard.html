@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% macro delta(cur, prev, good_when_up=True) -%}
+{%- if prev is not none and prev != 0 -%}
+  {%- set pct = ((cur - prev) / (prev|abs) * 100) -%}
+  {%- set up = pct > 0.5 -%}{%- set down = pct < -0.5 -%}
+  <span class="delta {{ 'flat' if not up and not down else ('up' if (up and good_when_up) or (down and not good_when_up) else 'down') }}">{{ '▲' if up else ('▼' if down else '•') }} {{ '%+.0f'|format(pct) }} %</span>
+{%- elif prev is not none -%}<span class="delta flat">nouveau</span>{%- endif -%}
+{%- endmacro %}
+{% block body %}
+<div class="head">
+  <div><h1>Tableau de bord</h1><div class="sub">{{ d.start|fdate }} → {{ d.end|fdate }}</div></div>
+  <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+    <div class="seg">{% for k, l in periods.items() %}<a href="/?periode={{ k }}" class="{{ 'on' if k==periode }}">{{ l }}</a>{% endfor %}</div>
+    <form method="post" action="/relever"><button class="btn sec" data-sync title="Relever les boîtes mail">{{ icon('sync') }}<span class="hide-m">Relever</span></button></form>
+  </div>
+</div>
+
+{% if d.to_check %}<div class="alert warn">{{ icon('alert') }}<div><b>{{ d.to_check }} dépense{{ 's' if d.to_check > 1 }} à valider.</b> <a href="/depenses?status=a_valider">Les vérifier →</a></div></div>{% endif %}
+{% for a in accounts if a.last_error %}<div class="alert err">{{ icon('alert') }}<div><b>{{ a.label }}</b> : la dernière relève a échoué ({{ a.last_error[:140] }}). <a href="/reglages">Réglages →</a></div></div>{% endfor %}
+
+<div class="grid g-kpi">
+  <div class="card kpi"><div class="label">Dépenses TTC</div><div class="value">{{ d.kpi.ttc|eur0 }}</div>
+    <div class="foot">{{ delta(d.kpi.ttc, d.prev.ttc if d.prev else none, False) }} {{ d.kpi.n }} pièce{{ 's' if d.kpi.n != 1 }}</div></div>
+  <div class="card kpi"><div class="label">TVA déductible</div><div class="value">{{ d.kpi.vat|eur0 }}</div>
+    <div class="foot">{{ delta(d.kpi.vat, d.prev.vat if d.prev else none, True) }} HT {{ d.kpi.ht|eur0 }}</div></div>
+  <div class="card kpi"><div class="label">Reventes</div><div class="value">{{ d.kpi.ca|eur0 }}</div>
+    <div class="foot">{{ delta(d.kpi.ca, d.prev.ca if d.prev else none, True) }} {{ d.kpi.vendus }} vente{{ 's' if d.kpi.vendus != 1 }}</div></div>
+  <div class="card kpi"><div class="label">Marge nette</div><div class="value" style="color:{{ 'var(--good)' if d.kpi.marge > 0 else ('var(--bad)' if d.kpi.marge < 0 else 'inherit') }}">{{ d.kpi.marge|eur0 }}</div>
+    <div class="foot">{{ delta(d.kpi.marge, d.prev.marge if d.prev else none, True) }} {{ d.stock_n }} lot{{ 's' if d.stock_n != 1 }} en stock ({{ d.stock_val|eur0 }})</div></div>
+</div>
+
+<div class="grid g-2">
+  <div class="card">
+    <div class="card-head"><h2>Achats et reventes par mois</h2>
+      <div class="legend"><span><i style="background:var(--series-1)"></i>Achats TTC</span><span><i style="background:var(--series-2)"></i>Reventes</span></div></div>
+    <div class="chart" id="c-monthly"></div>
+  </div>
+  <div class="card">
+    <div class="card-head"><h2>Par catégorie</h2><span class="muted small">TTC</span></div>
+    {% set maxc = (d.cats|map(attribute='ttc')|max) if d.cats else 0 %}
+    {% if d.cats %}<div class="hbars">
+      {% for c in d.cats[:8] %}<div class="hbar"><div class="top"><span><a href="/depenses?category={{ c.category|urlencode }}" style="color:inherit">{{ c.category }}</a> <span class="muted small">· {{ c.n }}</span></span><span>{{ c.ttc|eur0 }}</span></div>
+        <div class="track"><div class="fill" style="width:{{ (c.ttc / maxc * 100) if maxc else 0 }}%"></div></div></div>{% endfor %}
+    </div>{% else %}<div class="empty">Aucune dépense sur la période.</div>{% endif %}
+  </div>
+</div>
+
+<div class="grid g-2e" style="margin-top:16px">
+  <div class="card">
+    <div class="card-head"><h2>Marge cumulée</h2><span class="muted small">reventes − frais − coût d'achat</span></div>
+    <div class="chart" id="c-margin"></div>
+  </div>
+  <div class="card">
+    <div class="card-head"><h2>TVA déductible par mois</h2><a class="small" href="/compta">Détail TVA →</a></div>
+    <div class="chart" id="c-vat"></div>
+  </div>
+</div>
+
+<div class="grid g-2e" style="margin-top:16px">
+  <div class="card">
+    <div class="card-head"><h2>Prochains concerts</h2><a class="small" href="/billets">Tous les billets →</a></div>
+    {% if d.upcoming %}<div class="list">{% for u in d.upcoming %}{% set dd = u.event_date %}
+      <a class="item" href="/depense/{{ u.id }}" style="color:inherit;text-decoration:none">
+        <div class="datebox"><div class="d">{{ dd[8:10]|int }}</div><div class="m">{{ ['janv','févr','mars','avr','mai','juin','juil','août','sept','oct','nov','déc'][dd[5:7]|int - 1] }}</div></div>
+        <div class="grow"><div class="cell-main">{{ u.event_name or u.vendor }}</div><div class="cell-sub">{{ u.vendor }}{% if u.quantity %} · {{ u.quantity }} billet{{ 's' if u.quantity > 1 }}{% endif %}</div></div>
+        <div class="right"><div>{{ u.amount_ttc|eur }}</div>{% if u.resale_price is not none %}<span class="pill good">Revendu</span>{% else %}<span class="pill">En stock</span>{% endif %}</div>
+      </a>{% endfor %}</div>
+    {% else %}<div class="empty">{{ icon('ticket') }}<div>Aucun concert à venir détecté.</div></div>{% endif %}
+  </div>
+  <div class="card">
+    <div class="card-head"><h2>Principaux fournisseurs</h2></div>
+    {% if d.vendors %}<table><tbody>{% for v in d.vendors %}<tr><td><a href="/depenses?q={{ v.vendor|urlencode }}" style="color:inherit">{{ v.vendor or '?' }}</a> <span class="muted small">· {{ v.n }}</span></td><td class="n">{{ v.ttc|eur }}</td></tr>{% endfor %}</tbody></table>
+    {% else %}<div class="empty">Rien pour l'instant.</div>{% endif %}
+  </div>
+</div>
+
+<table class="sr-table"><caption>Données mensuelles</caption><thead><tr><th>Mois</th><th>Achats</th><th>Reventes</th><th>TVA</th><th>Marge cumulée</th></tr></thead>
+<tbody id="sr-body"></tbody></table>
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+  const m = {{ chart_json|safe }};
+  barChart(document.getElementById("c-monthly"), m.labels, [
+    { name: "Achats TTC", var: "--series-1", values: m.achats },
+    { name: "Reventes", var: "--series-2", values: m.ventes }], 280);
+  lineChart(document.getElementById("c-margin"), m.labels, m.marge_cumulee, { name: "Marge cumulée", var: "--series-3" });
+  barChart(document.getElementById("c-vat"), m.labels, [{ name: "TVA déductible", var: "--series-1", values: m.tva }], 220);
+  document.getElementById("sr-body").innerHTML = m.labels.map((l, i) => `<tr><td>${l}</td><td>${m.achats[i]}</td><td>${m.ventes[i]}</td><td>${m.tva[i]}</td><td>${m.marge_cumulee[i]}</td></tr>`).join("");
+});
+</script>
+{% endblock %}

@@ -1,7 +1,10 @@
-{% extends "base.html" %}{% block body %}
-<div class="card" style="max-width:380px;margin:60px auto">
-<h2 style="margin-top:0">Connexion</h2>
-{% if error %}<div class="err">{{ error }}</div>{% endif %}
-<form method="post" action="/login"><label>Mot de passe<input type="password" name="password" autofocus></label>
-<button class="btn">Entrer</button></form></div>
+{% extends "base.html" %}{% block page %}
+<div class="login"><div class="card">
+  <div class="brand" style="padding:0 0 18px"><img src="/static/icons/icon-192.png" alt="">Compta tickets</div>
+  {% if error %}<div class="alert err">{{ error }}</div>{% endif %}
+  <form method="post" action="/login">
+    <label>Mot de passe<input type="password" name="password" autocomplete="current-password" autofocus required></label>
+    <button class="btn" style="width:100%;justify-content:center;margin-top:14px">Se connecter</button>
+  </form>
+</div></div>
 {% endblock %}

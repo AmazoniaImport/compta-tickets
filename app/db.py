@@ -38,11 +38,19 @@ CREATE TABLE IF NOT EXISTS expenses (
     event_name TEXT,
     event_date TEXT,
     quantity INTEGER,
+    resale_price REAL,
+    resale_fees REAL,
+    resale_platform TEXT,
+    sold_at TEXT,
     notes TEXT,
     attachment TEXT,
     extraction TEXT,
     status TEXT NOT NULL DEFAULT 'a_valider',
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_expense_msg ON expenses(account_id, message_id, attachment);
 """
@@ -69,6 +77,10 @@ MIGRATIONS = [
     "ALTER TABLE expenses ADD COLUMN event_name TEXT",
     "ALTER TABLE expenses ADD COLUMN event_date TEXT",
     "ALTER TABLE expenses ADD COLUMN quantity INTEGER",
+    "ALTER TABLE expenses ADD COLUMN resale_price REAL",
+    "ALTER TABLE expenses ADD COLUMN resale_fees REAL",
+    "ALTER TABLE expenses ADD COLUMN resale_platform TEXT",
+    "ALTER TABLE expenses ADD COLUMN sold_at TEXT",
 ]
 
 
@@ -79,3 +91,14 @@ def init():
         for m in MIGRATIONS:
             if m.split("COLUMN ")[1].split()[0] not in cols:
                 c.execute(m)
+
+
+def get_setting(key: str, default=None):
+    with get() as c:
+        r = c.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    return r[0] if r else default
+
+
+def set_setting(key: str, value: str):
+    with get() as c:
+        c.execute("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, value))

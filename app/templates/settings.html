@@ -1,0 +1,112 @@
+{% extends "base.html" %}{% block body %}
+<div class="head"><div><h1>Réglages</h1></div></div>
+{% if error %}<div class="alert err">{{ icon('alert') }}<div>{{ error }}</div></div>{% endif %}
+{% if msg %}<div class="alert ok">{{ icon('check') }}<div>{{ msg }}</div></div>{% endif %}
+<div class="tabs">
+  {% for k, l in [('boites','Boîtes mail'),('apparence','Apparence'),('app','Application mobile'),('ia','IA'),('securite','Sécurité')] %}<a href="/reglages?tab={{ k }}" class="{{ 'on' if tab==k }}">{{ l }}</a>{% endfor %}
+</div>
+
+{% if tab == 'boites' %}
+<div class="card">
+  <div class="card-head"><h2>Boîtes connectées</h2>
+    <form method="post" action="/relever"><button class="btn sec sm" data-sync>{{ icon('sync') }}Tout relever</button></form></div>
+  {% if rows %}<div class="list">{% for a in rows %}
+    <details class="item" style="display:block">
+      <summary style="display:flex;gap:12px;align-items:center;cursor:pointer;list-style:none">
+        <div class="grow"><div class="cell-main">{{ a.label }} {% if not a.active %}<span class="pill">en pause</span>{% elif a.last_error %}<span class="pill bad">erreur</span>{% elif a.last_sync %}<span class="pill good">OK</span>{% endif %}</div>
+          <div class="cell-sub">{{ a.username }} · {{ a.host }} · {{ a.folder }} · relevée {{ a.last_sync or 'jamais' }} · {{ a.n }} dépense{{ 's' if a.n != 1 }}</div></div>
+        <span class="btn ghost sm">Modifier</span>
+      </summary>
+      {% if a.last_error %}<div class="alert err small" style="margin:10px 0">{{ a.last_error }}</div>{% endif %}
+      <form method="post" action="/reglages/boites/{{ a.id }}/modifier" style="margin-top:12px">
+        <div class="form-grid">
+          <label>Nom<input name="label" value="{{ a.label }}"></label>
+          <label>Dossier<input name="folder" value="{{ a.folder }}"></label>
+          <label>Nouveau mot de passe<input name="password" type="password" placeholder="inchangé" autocomplete="new-password"></label>
+          <label style="display:flex;gap:8px;align-items:center;margin-top:22px"><input type="checkbox" name="active" value="1" {{ 'checked' if a.active }} style="width:auto;min-height:auto">Relève active</label>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn sm">Enregistrer</button>
+          <button class="btn sec sm" formaction="/reglages/boites/{{ a.id }}/relever">{{ icon('sync') }}Relever</button>
+          <button class="btn danger sm" formaction="/reglages/boites/{{ a.id }}/supprimer" onclick="return confirm('Supprimer cette boîte ? Les dépenses déjà importées sont conservées.')">Supprimer</button>
+        </div>
+      </form>
+    </details>{% endfor %}</div>
+  {% else %}<div class="empty">{{ icon('inbox') }}<div>Aucune boîte connectée pour l'instant.</div></div>{% endif %}
+  <p class="muted small">{% if interval %}Relève automatique toutes les {{ interval }} min.{% else %}Relève automatique désactivée (SYNC_INTERVAL_MIN=0).{% endif %} Les e-mails sont lus sans être marqués comme lus ni modifiés.</p>
+</div>
+
+<div class="card">
+  <h2>Ajouter une boîte</h2>
+  <form method="post" action="/reglages/boites">
+    <div class="form-grid">
+      <label>Fournisseur<select name="provider" id="prov">{% for k, v in presets.items() %}<option value="{{ k }}" data-host="{{ v[1] }}">{{ v[0] }}</option>{% endfor %}</select></label>
+      <label>Nom affiché<input name="label" required placeholder="Gmail achats"></label>
+      <label>Serveur IMAP<input name="host" id="host" placeholder="mail.seatside.net"></label>
+      <label>Port<input name="port" value="993" type="number"></label>
+    </div>
+    <div class="form-grid">
+      <label>Adresse e-mail<input name="username" required autocomplete="off"></label>
+      <label>Mot de passe d'application<input name="password" type="password" required autocomplete="new-password"></label>
+      <label>Dossier<input name="folder" value="INBOX"></label>
+      <label>Importer depuis le<input type="date" name="since_date"></label>
+    </div>
+    <div id="help" class="muted small" style="margin-bottom:12px"></div>
+    <button class="btn">Tester et ajouter</button>
+  </form>
+</div>
+<script>
+const HELP = {
+  gmail: "Active la validation en 2 étapes, puis crée un mot de passe d'application sur myaccount.google.com/apppasswords. Pour inclure les e-mails archivés, mets le dossier « [Gmail]/All Mail ».",
+  fastmail: "Paramètres → Confidentialité et sécurité → Mots de passe d'application, avec l'accès « IMAP ».",
+  mailcow: "Serveur : mail.seatside.net. Mot de passe de la boîte ou mot de passe d'application créé dans mailcow. Pratique pour un catch-all qui reçoit tous tes comptes.",
+  autre: "Renseigne le serveur IMAP de ton fournisseur (port 993, SSL)."
+};
+const p = document.getElementById("prov"), h = document.getElementById("host"), hp = document.getElementById("help");
+p.onchange = () => { h.value = p.selectedOptions[0].dataset.host; hp.textContent = HELP[p.value] || ""; if (p.value === "mailcow") h.value = "mail.seatside.net"; };
+p.onchange();
+</script>
+
+{% elif tab == 'apparence' %}
+<div class="card">
+  <h2>Thème</h2>
+  <div class="theme-choice">
+    <button type="button" data-theme-btn="light" onclick="setTheme('light')"><div class="sw" style="background:linear-gradient(135deg,#f4f5f7 50%,#fff 50%)"></div>Clair</button>
+    <button type="button" data-theme-btn="dark" onclick="setTheme('dark')"><div class="sw" style="background:linear-gradient(135deg,#0f1115 50%,#191919 50%)"></div>Sombre</button>
+    <button type="button" data-theme-btn="auto" onclick="setTheme('auto')"><div class="sw" style="background:linear-gradient(135deg,#f4f5f7 50%,#191919 50%)"></div>Automatique</button>
+  </div>
+  <p class="muted small">« Automatique » suit le réglage de ton téléphone ou de ton ordinateur. Le choix est mémorisé sur chaque appareil.</p>
+</div>
+
+{% elif tab == 'app' %}
+<div class="card">
+  <h2>Installer l'app sur ton téléphone</h2>
+  <p class="muted" style="margin-top:0">L'app s'installe directement depuis le navigateur, sans passer par un store. Elle s'ouvre ensuite en plein écran avec son icône.</p>
+  <div class="grid g-2e">
+    <div><h2 style="font-size:14px">iPhone (Safari)</h2><ol class="muted"><li>Ouvre <b>https://compta.seatside.net</b> dans Safari et connecte-toi.</li><li>Touche le bouton <b>Partager</b> (carré avec une flèche).</li><li>Choisis <b>Sur l'écran d'accueil</b>, puis <b>Ajouter</b>.</li></ol></div>
+    <div><h2 style="font-size:14px">Android (Chrome)</h2><ol class="muted"><li>Ouvre <b>https://compta.seatside.net</b> dans Chrome et connecte-toi.</li><li>Touche le menu <b>⋮</b> puis <b>Installer l'application</b>.</li><li>Confirme avec <b>Installer</b>.</li></ol>
+      <button class="btn sm" data-install hidden onclick="installApp()">{{ icon('phone') }}Installer maintenant</button></div>
+  </div>
+</div>
+
+{% elif tab == 'ia' %}
+<div class="card">
+  <h2>Extraction par IA</h2>
+  {% if use_claude %}<div class="alert ok">{{ icon('check') }}<div>Activée, modèle <b>{{ claude_model }}</b>. Les e-mails d'achat détectés, les PDF scannés et les photos sont lus par Claude.</div></div>
+  {% else %}<div class="alert warn">{{ icon('alert') }}<div>Désactivée : seules les règles automatiques sont utilisées. Les photos et PDF scannés ne sont pas lus.</div></div>
+  <p class="muted">Pour l'activer : crée une clé sur console.anthropic.com, ajoute <code>ANTHROPIC_API_KEY=…</code> dans le fichier <code>.env</code> sur le serveur, puis redémarre l'app (<code>docker compose -f docker-compose.no-caddy.yml up -d</code>). Pour réduire le coût, ajoute aussi <code>CLAUDE_MODEL=claude-haiku-5-5</code>.</p>{% endif %}
+</div>
+
+{% elif tab == 'securite' %}
+<div class="card" style="max-width:520px">
+  <h2>Mot de passe de l'app</h2>
+  <form method="post" action="/reglages/mot-de-passe">
+    <label>Mot de passe actuel<input type="password" name="current" required autocomplete="current-password"></label><br>
+    <label>Nouveau mot de passe (10 caractères minimum)<input type="password" name="new" required minlength="10" autocomplete="new-password"></label><br>
+    <label>Confirmer<input type="password" name="confirm" required minlength="10" autocomplete="new-password"></label><br>
+    <button class="btn">Changer le mot de passe</button>
+  </form>
+  <p class="muted small">{% if custom_pw %}Un mot de passe personnalisé est actif.{% else %}Le mot de passe actuel est celui du fichier .env (APP_PASSWORD).{% endif %} Les mots de passe des boîtes mail sont chiffrés sur le serveur.</p>
+</div>
+{% endif %}
+{% endblock %}

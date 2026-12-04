@@ -2,6 +2,16 @@
 
 Application web qui relève tes boîtes mail en IMAP, repère les factures, tickets et confirmations d'achat, en extrait les données comptables (date, fournisseur, HT, TVA, TTC, catégorie, n° de pièce) et les range dans un tableau à valider puis exporter en CSV pour ta compta.
 
+## Écrans
+
+- **Tableau de bord** : dépenses, TVA déductible, reventes et marge sur la période choisie (mois, trimestre, année, 12 mois), avec l'évolution par rapport à la période précédente. Graphiques des achats et reventes par mois, de la marge cumulée et de la TVA, répartition par catégorie, prochains concerts et principaux fournisseurs.
+- **Dépenses** : liste filtrable, validation en lot, fiche détaillée avec la pièce jointe à côté.
+- **Billets** : stock de billets à venir, invendus, revendus ; prix de revente, frais, plateforme et marge par commande.
+- **Compta & TVA** : charges par compte du plan comptable, TVA déductible par trimestre ou par mois et par taux, export du journal des achats (HA) pour le comptable.
+- **Réglages** : boîtes mail IMAP, thème clair / sombre / automatique, installation sur téléphone, IA, mot de passe.
+
+L'app est une PWA : sur iPhone (Safari → Partager → Sur l'écran d'accueil) ou Android (Chrome → Installer l'application), elle s'installe comme une app native.
+
 ## Fonctionnement
 
 1. **Boîtes mail** : ajoute chaque boîte (Gmail, Fastmail, mailcow…) avec un mot de passe d'application. La connexion est testée avant l'enregistrement. Le mot de passe est chiffré en base (clé `SECRET_KEY`).

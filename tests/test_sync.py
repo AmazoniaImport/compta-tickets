@@ -74,10 +74,41 @@ def test_web(monkeypatch):
         assert cl.get("/", follow_redirects=False).status_code == 303
         assert cl.post("/login", data={"password": "bad"}).status_code == 401
         cl.post("/login", data={"password": "test"})
-        r = cl.get("/"); assert r.status_code == 200 and "Compta tickets" in r.text
-        assert cl.get("/comptes").status_code == 200
         r = cl.post("/nouvelle", data={"texte": "Boulangerie Paul\n04/12/2026\nTotal TTC 8,40 €"})
         assert r.status_code == 200 and "8.4" in r.text
+        eid = int(str(r.url).rstrip("/").split("/")[-1])
+        # revente d'un billet
+        with db.get() as c:
+            c.execute("""INSERT INTO expenses (message_id, date, vendor, amount_ttc, amount_ht, vat, vat_rate, category,
+                         event_name, event_date, quantity, status) VALUES ('x9','2026-11-20','Ticketmaster',200,181.82,18.18,10,
+                         'Billetterie','Angèle - Accor Arena','2027-03-14',2,'valide')""")
+            tid = c.execute("SELECT last_insert_rowid()").fetchone()[0]
+        r = cl.post(f"/depense/{tid}", data={"date": "2026-11-20", "vendor": "Ticketmaster", "amount_ttc": "200", "amount_ht": "181,82",
+                    "vat": "18,18", "vat_rate": "10", "category": "Billetterie", "event_name": "Angèle - Accor Arena",
+                    "event_date": "2027-03-14", "quantity": "2", "resale_price": "320", "resale_fees": "20", "sold_at": "2026-12-01"})
+        assert r.status_code == 200
+        for url in ["/", "/?periode=mois", "/?periode=trimestre", "/?periode=annee", "/?periode=tout", "/depenses",
+                    "/depenses?status=a_valider&q=Paul", f"/depense/{eid}", f"/depense/{tid}", "/billets", "/billets?vue=vendus",
+                    "/billets?vue=invendus", "/billets?vue=passes", "/compta", "/compta?annee=2026&par=mois", "/reglages",
+                    "/reglages?tab=apparence", "/reglages?tab=app", "/reglages?tab=ia", "/reglages?tab=securite", "/nouvelle", "/api/statut"]:
+            r = cl.get(url)
+            assert r.status_code == 200, url
+        assert "100" in cl.get("/billets?vue=vendus").text  # marge 320-20-200
         csv = cl.get("/export.csv").text
-        assert "Fournisseur" in csv and "8,40" in csv
+        assert "Fournisseur" in csv and "8,40" in csv and "100,00" in csv
+        j = cl.get("/compta/journal.csv?annee=2026").text
+        assert "607;" in j and "44566;" in j and "401;" in j and "200,00" in j
+        assert "18,18" in cl.get("/compta/tva.csv?annee=2026").text
+        cl.post("/depenses/valider", data={"ids": [str(eid)], "action": "valide"})
+        with db.get() as c:
+            assert c.execute("SELECT status FROM expenses WHERE id=?", (eid,)).fetchone()[0] == "valide"
+        # PWA
+        assert cl.get("/manifest.webmanifest").json()["display"] == "standalone"
+        assert cl.get("/sw.js").status_code == 200 and cl.get("/static/icons/icon-512.png").status_code == 200
         assert cl.get("/piece/../../etc/passwd").status_code == 404
+        # changement de mot de passe
+        assert "incorrect" in cl.post("/reglages/mot-de-passe", data={"current": "x", "new": "a" * 12, "confirm": "a" * 12}).text
+        cl.post("/reglages/mot-de-passe", data={"current": "test", "new": "nouveau-mdp-123", "confirm": "nouveau-mdp-123"})
+        cl.get("/logout")
+        assert cl.post("/login", data={"password": "test"}).status_code == 401
+        assert cl.post("/login", data={"password": "nouveau-mdp-123"}).status_code == 200

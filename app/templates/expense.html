@@ -1,28 +1,56 @@
 {% extends "base.html" %}{% block body %}
-<div class="grid2">
-<div class="card">
-<h2 style="margin-top:0">{{ e.vendor or "Dépense" }}</h2>
-<p class="muted">{{ e.email_subject }}<br>De : {{ e.email_from }}{% if e.email_to %}<br>À : {{ e.email_to }}{% endif %}<br>Extraction : {{ e.extraction }}</p>
-<form method="post">
-<div class="row"><label>Date<input type="date" name="date" value="{{ e.date or '' }}"></label><label>Fournisseur<input name="vendor" value="{{ e.vendor or '' }}"></label></div>
-<div class="row"><label>Montant HT<input name="amount_ht" value="{{ e.amount_ht if e.amount_ht is not none else '' }}"></label>
-<label>TVA<input name="vat" value="{{ e.vat if e.vat is not none else '' }}"></label>
-<label>Taux TVA %<input name="vat_rate" value="{{ e.vat_rate if e.vat_rate is not none else '' }}"></label>
-<label>Montant TTC<input name="amount_ttc" value="{{ e.amount_ttc if e.amount_ttc is not none else '' }}"></label></div>
-<div class="row"><label>Catégorie<select name="category">{% for c in categories %}<option {% if c==e.category %}selected{% endif %}>{{ c }}</option>{% endfor %}</select></label>
-<label>N° de pièce<input name="invoice_number" value="{{ e.invoice_number or '' }}"></label>
-<label>Paiement<input name="payment_method" value="{{ e.payment_method or '' }}"></label></div>
-<div class="row"><label>Événement / concert<input name="event_name" value="{{ e.event_name or '' }}"></label>
-<label>Date de l'événement<input type="date" name="event_date" value="{{ e.event_date or '' }}"></label>
-<label>Nb de billets<input name="quantity" value="{{ e.quantity if e.quantity is not none else '' }}"></label></div>
-<label>Notes<textarea name="notes" rows="2">{{ e.notes or '' }}</textarea></label>
-<input type="hidden" name="status" value="valide">
-<button class="btn">✓ Valider</button> <a class="btn sec" href="/">Retour</a>
-</form>
-<form method="post" action="/depense/{{ e.id }}/supprimer" style="margin-top:10px"><button class="btn sec">Ignorer (pas une dépense)</button></form>
+<div class="head">
+  <div><a href="/depenses" class="small">← Dépenses</a><h1>{{ e.vendor or 'Dépense' }}</h1>
+    <div class="sub"><span class="pill {{ e.status }}">{{ STATUS_LABELS[e.status] }}</span> · lu par {{ 'l\'IA' if e.extraction == 'claude' else 'les règles' if e.extraction == 'regles' else 'saisie' }} · compte {{ pcg[0] }} {{ pcg[1] }}</div></div>
 </div>
-<div class="card">{% if e.attachment %}
-{% if e.attachment.lower().endswith('.pdf') %}<iframe src="/piece/{{ e.attachment }}"></iframe>{% else %}<img class="prev" src="/piece/{{ e.attachment }}">{% endif %}
-{% else %}<p class="muted">Pas de pièce jointe : les données viennent du corps de l'e-mail.</p>{% endif %}</div>
+<div class="split">
+  <form method="post" class="card">
+    {% if e.email_subject %}<p class="muted small" style="margin-top:0">✉️ {{ e.email_subject }}<br>De {{ e.email_from }}{% if e.email_to %} → {{ e.email_to }}{% endif %}</p>{% endif %}
+    <fieldset><legend>Achat</legend>
+      <div class="form-grid">
+        <label>Date d'achat<input type="date" name="date" value="{{ e.date or '' }}"></label>
+        <label>Fournisseur<input name="vendor" value="{{ e.vendor or '' }}"></label>
+        <label>Catégorie<select name="category">{% for c in categories %}<option {{ 'selected' if c==e.category }}>{{ c }}</option>{% endfor %}</select></label>
+      </div>
+      <div class="form-grid">
+        <label>Montant HT<input name="amount_ht" inputmode="decimal" value="{{ e.amount_ht if e.amount_ht is not none else '' }}"></label>
+        <label>TVA<input name="vat" inputmode="decimal" value="{{ e.vat if e.vat is not none else '' }}"></label>
+        <label>Taux TVA %<input name="vat_rate" inputmode="decimal" value="{{ e.vat_rate if e.vat_rate is not none else '' }}"></label>
+        <label>Montant TTC<input name="amount_ttc" inputmode="decimal" value="{{ e.amount_ttc if e.amount_ttc is not none else '' }}"></label>
+      </div>
+      <div class="form-grid">
+        <label>N° de pièce / commande<input name="invoice_number" value="{{ e.invoice_number or '' }}"></label>
+        <label>Moyen de paiement<input name="payment_method" value="{{ e.payment_method or '' }}"></label>
+      </div>
+    </fieldset>
+    <fieldset><legend>Billets</legend>
+      <div class="form-grid">
+        <label style="grid-column:span 2">Concert / événement<input name="event_name" value="{{ e.event_name or '' }}"></label>
+        <label>Date de l'événement<input type="date" name="event_date" value="{{ e.event_date or '' }}"></label>
+        <label>Nb de billets<input name="quantity" inputmode="numeric" value="{{ e.quantity if e.quantity is not none else '' }}"></label>
+      </div>
+      <div class="form-grid">
+        <label>Prix de revente total<input name="resale_price" inputmode="decimal" value="{{ e.resale_price if e.resale_price is not none else '' }}"></label>
+        <label>Frais de revente<input name="resale_fees" inputmode="decimal" value="{{ e.resale_fees if e.resale_fees is not none else '' }}"></label>
+        <label>Plateforme<input name="resale_platform" list="platforms" value="{{ e.resale_platform or '' }}"></label>
+        <label>Vendu le<input type="date" name="sold_at" value="{{ e.sold_at or '' }}"></label>
+      </div>
+      <datalist id="platforms"><option>Ticketmaster Revente</option><option>StubHub</option><option>Viagogo</option><option>Ticketswap</option><option>Reelax</option><option>Vente directe</option></datalist>
+      {% if marge is not none %}<p style="margin:0">Marge : <b style="color:{{ 'var(--good)' if marge >= 0 else 'var(--bad)' }}">{{ marge|eur }}</b>{% if e.amount_ttc %} ({{ '%+.0f'|format(marge / e.amount_ttc * 100) }} %){% endif %}</p>{% endif %}
+    </fieldset>
+    <label>Notes<textarea name="notes" rows="2">{{ e.notes or '' }}</textarea></label>
+    <input type="hidden" name="status" value="valide">
+    <div class="sticky-actions">
+      <button class="btn" name="next" value="/depenses">{{ icon('check') }}Valider</button>
+      {% if e.status == 'a_valider' %}<button class="btn sec" name="next" value="suivante">Valider et suivante →</button>{% endif %}
+      <button class="btn danger" formaction="/depense/{{ e.id }}/ignorer">Ignorer</button>
+    </div>
+  </form>
+  <div class="card">
+    {% if e.attachment %}
+      {% if e.attachment.lower().endswith('.pdf') %}<iframe class="preview" src="/piece/{{ e.attachment }}"></iframe>{% else %}<img class="preview" src="/piece/{{ e.attachment }}" alt="Pièce jointe">{% endif %}
+      <p class="small"><a href="/piece/{{ e.attachment }}" target="_blank">Ouvrir la pièce jointe</a></p>
+    {% else %}<div class="empty">{{ icon('clip') }}<div>Pas de pièce jointe : les données viennent du corps de l'e-mail.</div></div>{% endif %}
+  </div>
 </div>
 {% endblock %}

@@ -1,0 +1,53 @@
+{% extends "base.html" %}{% block body %}
+<div class="head">
+  <div><h1>Compta & TVA</h1><div class="sub">Charges par compte, TVA déductible et journal des achats</div></div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+    <div class="seg">{% for y in years %}<a href="/compta?annee={{ y }}&par={{ par }}" class="{{ 'on' if y==annee }}">{{ y }}</a>{% endfor %}</div>
+  </div>
+</div>
+{% if pending %}<div class="alert warn">{{ icon('alert') }}<div>{{ pending }} dépense{{ 's' if pending > 1 }} de {{ annee }} reste{{ 'nt' if pending > 1 }} à valider. <a href="/depenses?status=a_valider">Les vérifier →</a></div></div>{% endif %}
+{% if missing %}<div class="alert warn">{{ icon('alert') }}<div>{{ missing }} pièce{{ 's' if missing > 1 }} sans montant ou sans TVA : elles faussent la TVA déductible.</div></div>{% endif %}
+
+<div class="grid g-kpi">
+  <div class="card kpi"><div class="label">Charges HT {{ annee }}</div><div class="value">{{ total_ht|eur0 }}</div></div>
+  <div class="card kpi"><div class="label">TVA déductible {{ annee }}</div><div class="value">{{ total_vat|eur0 }}</div></div>
+  <div class="card kpi"><div class="label">Total TTC {{ annee }}</div><div class="value">{{ total_ttc|eur0 }}</div></div>
+</div>
+
+<div class="grid g-2e">
+  <div class="card">
+    <div class="card-head"><h2>TVA déductible</h2>
+      <div class="seg"><a href="/compta?annee={{ annee }}&par=trimestre" class="{{ 'on' if par=='trimestre' }}">Trimestre</a><a href="/compta?annee={{ annee }}&par=mois" class="{{ 'on' if par=='mois' }}">Mois</a></div></div>
+    {% if report %}<div class="table-wrap"><table>
+      <thead><tr><th>Période</th><th>Taux</th><th class="n">Base HT</th><th class="n">TVA</th></tr></thead>
+      <tbody>{% for p in report %}{% for t in p.taux %}<tr>
+        <td>{% if loop.first %}<b>{{ ('T' ~ p.periode) if par=='trimestre' else ['Janvier','Février','Mars','Avril','Mai','Juin','Juillet','Août','Septembre','Octobre','Novembre','Décembre'][p.periode-1] }}</b>{% endif %}</td>
+        <td>{{ (t.rate|string).replace('.', ',') ~ ' %' if t.rate is not none else 'non précisé' }}</td>
+        <td class="n">{{ t.ht|eur }}</td><td class="n">{{ t.vat|eur }}</td></tr>{% endfor %}
+        {% if p.taux|length > 1 %}<tr><td></td><td class="muted">Total</td><td class="n muted">{{ p.ht|eur }}</td><td class="n"><b>{{ p.vat|eur }}</b></td></tr>{% endif %}{% endfor %}</tbody>
+    </table></div>
+    <p class="muted small">À reporter en ligne 20 (« Autres biens et services ») de ta déclaration CA3, après validation des pièces.</p>
+    <a class="btn sec sm" href="/compta/tva.csv?annee={{ annee }}&par={{ par }}">{{ icon('download') }}TVA en CSV</a>
+    {% else %}<div class="empty">Aucune pièce en {{ annee }}.</div>{% endif %}
+  </div>
+  <div class="card">
+    <div class="card-head"><h2>Charges par compte</h2><span class="muted small">Plan comptable général</span></div>
+    {% if accounts %}<div class="table-wrap"><table>
+      <thead><tr><th>Compte</th><th class="n">HT</th><th class="n hide-m">TVA</th><th class="n">TTC</th></tr></thead>
+      <tbody>{% for a in accounts %}<tr><td><b>{{ a.compte }}</b> {{ a.libelle }}<div class="cell-sub">{{ a.cats|join(', ') }} · {{ a.n }} pièce{{ 's' if a.n > 1 }}</div></td>
+        <td class="n">{{ a.ht|eur }}</td><td class="n hide-m">{{ a.vat|eur }}</td><td class="n">{{ a.ttc|eur }}</td></tr>{% endfor %}</tbody>
+      <tfoot><tr><td>Total</td><td class="n">{{ total_ht|eur }}</td><td class="n hide-m">{{ total_vat|eur }}</td><td class="n">{{ total_ttc|eur }}</td></tr></tfoot>
+    </table></div>{% else %}<div class="empty">Rien pour {{ annee }}.</div>{% endif %}
+  </div>
+</div>
+
+<div class="card" style="margin-top:16px">
+  <div class="card-head"><h2>Journal des achats (HA)</h2></div>
+  <p class="muted" style="margin-top:0">Chaque pièce donne trois lignes : la charge HT au débit du compte de classe 6, la TVA au débit du 44566, et le total TTC au crédit du 401 Fournisseurs. Ton comptable peut l'importer tel quel.</p>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <a class="btn" href="/compta/journal.csv?annee={{ annee }}&valides=1">{{ icon('download') }}Journal {{ annee }} (pièces validées)</a>
+    <a class="btn sec" href="/compta/journal.csv?annee={{ annee }}">Toutes les pièces</a>
+    <a class="btn sec" href="/export.csv">Détail des dépenses</a>
+  </div>
+</div>
+{% endblock %}

@@ -1,27 +1,33 @@
 import csv
-import os
-from contextlib import asynccontextmanager
+import hashlib
 import io
+import json
+import os
 import secrets
 import threading
 import time
-from urllib.parse import quote
+from contextlib import asynccontextmanager
 from datetime import date
 from pathlib import Path
+from urllib.parse import quote, urlencode
 
-from fastapi import FastAPI, Form, Request, UploadFile, File
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, StreamingResponse
+from fastapi import FastAPI, File, Form, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import config, crypto, db, extract, imap_sync
+from . import compta, config, crypto, db, extract, imap_sync
 
+BASE = Path(__file__).parent
 PRESETS = {
-    "gmail": ("imap.gmail.com", 993, "INBOX"),
-    "fastmail": ("imap.fastmail.com", 993, "INBOX"),
-    "mailcow": ("", 993, "INBOX"),
-    "autre": ("", 993, "INBOX"),
+    "gmail": ("Gmail", "imap.gmail.com", 993),
+    "fastmail": ("Fastmail", "imap.fastmail.com", 993),
+    "mailcow": ("mailcow", "", 993),
+    "autre": ("Autre", "", 993),
 }
+STATUS_LABELS = {"a_valider": "À valider", "valide": "Validé", "ignore": "Ignoré"}
+
 
 @asynccontextmanager
 async def lifespan(app):
@@ -30,15 +36,40 @@ async def lifespan(app):
 
 
 app = FastAPI(title="Compta tickets", lifespan=lifespan)
-templates = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
-templates.env.filters["eur"] = lambda v: "" if v is None else f"{v:,.2f} €".replace(",", " ").replace(".", ",")
+app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
+templates = Jinja2Templates(directory=str(BASE / "templates"))
 
-OPEN_PATHS = {"/login", "/health"}
+
+def fmt_eur(v, decimals=2):
+    if v is None:
+        return ""
+    s = f"{abs(v):,.{decimals}f}".replace(",", " ").replace(".", ",")
+    return ("−" if v < 0 else "") + s + " €"
+
+
+def fmt_date(v):
+    if not v:
+        return ""
+    try:
+        d = date.fromisoformat(v[:10])
+    except ValueError:
+        return v
+    mois = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."]
+    return f"{d.day} {mois[d.month - 1]} {d.year}"
+
+
+templates.env.filters["eur"] = fmt_eur
+templates.env.filters["eur0"] = lambda v: fmt_eur(v, 0)
+templates.env.filters["fdate"] = fmt_date
+templates.env.globals["STATUS_LABELS"] = STATUS_LABELS
+
+OPEN_PATHS = {"/login", "/health", "/manifest.webmanifest", "/sw.js", "/offline"}
 
 
 @app.middleware("http")
 async def auth(request: Request, call_next):
-    if request.url.path not in OPEN_PATHS and not request.session.get("ok"):
+    p = request.url.path
+    if p not in OPEN_PATHS and not p.startswith("/static/") and not request.session.get("ok"):
         return RedirectResponse("/login", status_code=303)
     return await call_next(request)
 
@@ -46,7 +77,19 @@ async def auth(request: Request, call_next):
 # Ajouté après le middleware d'authentification pour l'envelopper (la session doit être lue avant).
 app.add_middleware(SessionMiddleware, secret_key=config.SECRET_KEY or secrets.token_hex(32),
                    https_only=os.environ.get("COOKIE_SECURE", "1") == "1",
-                   max_age=60 * 60 * 24 * 14, same_site="lax")
+                   max_age=60 * 60 * 24 * 30, same_site="lax")
+
+_sync_lock = threading.Lock()
+
+
+def _background(fn, *args):
+    def run():
+        with _sync_lock:
+            try:
+                fn(*args)
+            except Exception as e:
+                print(f"[sync] {e}")
+    threading.Thread(target=run, daemon=True).start()
 
 
 def startup():
@@ -63,6 +106,32 @@ def startup():
         threading.Thread(target=loop, daemon=True).start()
 
 
+def render(request: Request, name: str, ctx: dict | None = None, status_code: int = 200):
+    ctx = dict(ctx or {})
+    ctx.setdefault("nav", name.split(".")[0])
+    ctx.setdefault("use_claude", config.USE_CLAUDE)
+    if request.session.get("ok"):
+        with db.get() as c:
+            ctx.setdefault("to_check_count", c.execute("SELECT COUNT(*) FROM expenses WHERE status='a_valider'").fetchone()[0])
+    return templates.TemplateResponse(request, name, ctx, status_code=status_code)
+
+
+# ---------- Authentification ----------
+
+def _hash_pw(pw: str, salt: bytes | None = None) -> str:
+    salt = salt or os.urandom(16)
+    h = hashlib.scrypt(pw.encode(), salt=salt, n=2 ** 14, r=8, p=1)
+    return salt.hex() + ":" + h.hex()
+
+
+def _check_pw(pw: str) -> bool:
+    stored = db.get_setting("password_hash")
+    if stored:
+        salt, h = stored.split(":")
+        return secrets.compare_digest(_hash_pw(pw, bytes.fromhex(salt)).split(":")[1], h)
+    return bool(config.APP_PASSWORD) and secrets.compare_digest(pw, config.APP_PASSWORD)
+
+
 @app.get("/health")
 def health():
     return {"ok": True}
@@ -70,15 +139,16 @@ def health():
 
 @app.get("/login", response_class=HTMLResponse)
 def login_form(request: Request):
-    return templates.TemplateResponse(request, "login.html", {"error": None})
+    return render(request, "login.html", {"error": None})
 
 
 @app.post("/login")
 def login(request: Request, password: str = Form(...)):
-    if config.APP_PASSWORD and secrets.compare_digest(password, config.APP_PASSWORD):
+    if _check_pw(password):
         request.session["ok"] = True
         return RedirectResponse("/", status_code=303)
-    return templates.TemplateResponse(request, "login.html", {"error": "Mot de passe incorrect"}, status_code=401)
+    time.sleep(1)
+    return render(request, "login.html", {"error": "Mot de passe incorrect"}, status_code=401)
 
 
 @app.get("/logout")
@@ -87,10 +157,61 @@ def logout(request: Request):
     return RedirectResponse("/login", status_code=303)
 
 
-def _filters(month: str | None, status: str | None, category: str | None, q: str | None):
+# ---------- PWA ----------
+
+@app.get("/manifest.webmanifest")
+def manifest():
+    data = {
+        "name": "Compta tickets", "short_name": "Compta", "lang": "fr", "start_url": "/", "scope": "/",
+        "display": "standalone", "background_color": "#0f1115", "theme_color": "#0f1115",
+        "description": "Dépenses, billets et TVA importés automatiquement depuis tes e-mails",
+        "icons": [
+            {"src": "/static/icons/icon-192.png", "sizes": "192x192", "type": "image/png"},
+            {"src": "/static/icons/icon-512.png", "sizes": "512x512", "type": "image/png"},
+            {"src": "/static/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
+        ],
+        "shortcuts": [
+            {"name": "Ajouter un ticket", "url": "/nouvelle"},
+            {"name": "À valider", "url": "/depenses?status=a_valider"},
+        ],
+    }
+    return Response(json.dumps(data), media_type="application/manifest+json")
+
+
+@app.get("/sw.js")
+def service_worker():
+    return FileResponse(BASE / "static" / "sw.js", media_type="application/javascript",
+                        headers={"Service-Worker-Allowed": "/", "Cache-Control": "no-cache"})
+
+
+@app.get("/offline", response_class=HTMLResponse)
+def offline(request: Request):
+    return render(request, "offline.html", {"nav": ""})
+
+
+# ---------- Tableau de bord ----------
+
+@app.get("/", response_class=HTMLResponse)
+def dashboard(request: Request, periode: str = "12m"):
+    if periode not in compta.PERIODS:
+        periode = "12m"
+    with db.get() as c:
+        d = compta.dashboard(c, periode)
+        accounts = c.execute("SELECT label, last_sync, last_error FROM accounts").fetchall()
+    return render(request, "dashboard.html", dict(d=d, periode=periode, periods=compta.PERIODS,
+                                                  chart_json=json.dumps(d["monthly"]), accounts=accounts))
+
+
+# ---------- Dépenses ----------
+
+def _filters(month, status, category, q, start=None, end=None):
     where, args = [], []
     if month:
         where.append("substr(date,1,7)=?"); args.append(month)
+    if start:
+        where.append("date>=?"); args.append(start)
+    if end:
+        where.append("date<=?"); args.append(end)
     if status:
         where.append("status=?"); args.append(status)
     if category:
@@ -101,21 +222,19 @@ def _filters(month: str | None, status: str | None, category: str | None, q: str
     return (" WHERE " + " AND ".join(where)) if where else "", args
 
 
-@app.get("/", response_class=HTMLResponse)
-def index(request: Request, month: str | None = None, status: str | None = None,
-          category: str | None = None, q: str | None = None):
+@app.get("/depenses", response_class=HTMLResponse)
+def expenses(request: Request, month: str | None = None, status: str | None = None,
+             category: str | None = None, q: str | None = None):
     w, a = _filters(month, status, category, q)
     with db.get() as c:
         rows = c.execute(f"SELECT * FROM expenses{w} ORDER BY date DESC, id DESC LIMIT 1000", a).fetchall()
-        totals = c.execute(f"SELECT COUNT(*) n, SUM(amount_ttc) ttc, SUM(amount_ht) ht, SUM(vat) vat FROM expenses{w}", a).fetchone()
-        by_cat = c.execute(f"SELECT category, SUM(amount_ttc) ttc, COUNT(*) n FROM expenses{w} GROUP BY category ORDER BY ttc DESC", a).fetchall()
+        totals = c.execute(f"SELECT COUNT(*) n, SUM(amount_ttc) ttc, SUM(amount_ht) ht, SUM(vat) vat FROM expenses{w}"
+                           + (" AND" if w else " WHERE") + " status!='ignore'", a).fetchone()
         months = [r[0] for r in c.execute("SELECT DISTINCT substr(date,1,7) FROM expenses WHERE date IS NOT NULL ORDER BY 1 DESC")]
-        to_check = c.execute("SELECT COUNT(*) FROM expenses WHERE status='a_valider'").fetchone()[0]
-        accounts = c.execute("SELECT id,label,last_sync,last_error FROM accounts").fetchall()
-    return templates.TemplateResponse(request, "index.html", dict(
-        rows=rows, totals=totals, by_cat=by_cat, months=months, to_check=to_check, accounts=accounts,
-        f=dict(month=month or "", status=status or "", category=category or "", q=q or ""),
-        categories=config.CATEGORIES, use_claude=config.USE_CLAUDE))
+    f = dict(month=month or "", status=status or "", category=category or "", q=q or "")
+    return render(request, "expenses.html", dict(rows=rows, totals=totals, months=months, f=f,
+                                                 qs=urlencode({k: v for k, v in f.items() if v}),
+                                                 categories=config.CATEGORIES))
 
 
 @app.get("/depense/{eid}", response_class=HTMLResponse)
@@ -123,8 +242,10 @@ def expense_form(request: Request, eid: int):
     with db.get() as c:
         e = c.execute("SELECT * FROM expenses WHERE id=?", (eid,)).fetchone()
     if not e:
-        return RedirectResponse("/", status_code=303)
-    return templates.TemplateResponse(request, "expense.html", dict(e=e, categories=config.CATEGORIES))
+        return RedirectResponse("/depenses", status_code=303)
+    acc = compta.PCG.get(e["category"] or "Autre", compta.PCG["Autre"])
+    return render(request, "expense.html", dict(e=e, categories=config.CATEGORIES, pcg=acc,
+                                                marge=compta.margin(e), nav="expenses"))
 
 
 def _num(v: str):
@@ -137,27 +258,45 @@ def expense_save(eid: int, date_: str = Form("", alias="date"), vendor: str = Fo
                  amount_ht: str = Form(""), vat: str = Form(""), vat_rate: str = Form(""), category: str = Form("Autre"),
                  invoice_number: str = Form(""), payment_method: str = Form(""), notes: str = Form(""),
                  event_name: str = Form(""), event_date: str = Form(""), quantity: str = Form(""),
-                 status: str = Form("valide")):
+                 resale_price: str = Form(""), resale_fees: str = Form(""), resale_platform: str = Form(""),
+                 sold_at: str = Form(""), status: str = Form("valide"), next: str = Form("")):
     with db.get() as c:
         c.execute("""UPDATE expenses SET date=?, vendor=?, amount_ttc=?, amount_ht=?, vat=?, vat_rate=?, category=?,
                      invoice_number=?, payment_method=?, notes=?, event_name=?, event_date=?, quantity=?,
-                     status=? WHERE id=?""",
+                     resale_price=?, resale_fees=?, resale_platform=?, sold_at=?, status=? WHERE id=?""",
                   (date_ or None, vendor, _num(amount_ttc), _num(amount_ht), _num(vat), _num(vat_rate), category,
                    invoice_number, payment_method, notes, event_name or None, event_date or None,
-                   int(quantity) if quantity.strip().isdigit() else None, status, eid))
-    return RedirectResponse("/?status=a_valider" if status == "valide" else "/", status_code=303)
+                   int(quantity) if quantity.strip().isdigit() else None,
+                   _num(resale_price), _num(resale_fees), resale_platform or None,
+                   sold_at or (date.today().isoformat() if _num(resale_price) is not None else None),
+                   status, eid))
+        nxt = c.execute("SELECT id FROM expenses WHERE status='a_valider' AND id!=? ORDER BY date DESC LIMIT 1", (eid,)).fetchone()
+    if next == "suivante" and nxt:
+        return RedirectResponse(f"/depense/{nxt[0]}", status_code=303)
+    return RedirectResponse(next if next.startswith("/") else "/depenses", status_code=303)
 
 
-@app.post("/depense/{eid}/supprimer")
-def expense_delete(eid: int):
+@app.post("/depense/{eid}/ignorer")
+def expense_ignore(eid: int):
     with db.get() as c:
         c.execute("UPDATE expenses SET status='ignore' WHERE id=?", (eid,))
-    return RedirectResponse("/", status_code=303)
+    return RedirectResponse("/depenses?status=a_valider", status_code=303)
+
+
+@app.post("/depenses/valider")
+async def expenses_bulk(request: Request):
+    form = await request.form()
+    ids = [int(i) for i in form.getlist("ids") if str(i).isdigit()]
+    action = form.get("action")
+    if ids and action in ("valide", "ignore", "a_valider"):
+        with db.get() as c:
+            c.executemany("UPDATE expenses SET status=? WHERE id=?", [(action, i) for i in ids])
+    return RedirectResponse(form.get("back") or "/depenses", status_code=303)
 
 
 @app.get("/nouvelle", response_class=HTMLResponse)
 def new_expense(request: Request):
-    return templates.TemplateResponse(request, "upload.html", {})
+    return render(request, "upload.html", {"nav": "expenses"})
 
 
 @app.post("/nouvelle")
@@ -192,82 +331,193 @@ def attachment(path: str):
     return FileResponse(p)
 
 
+def _csv_response(header: list, rows: list, name: str):
+    buf = io.StringIO()
+    buf.write("﻿")
+    wr = csv.writer(buf, delimiter=";")
+    wr.writerow(header)
+    wr.writerows(rows)
+    return StreamingResponse(iter([buf.getvalue()]), media_type="text/csv",
+                             headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+def _fr(v):
+    return "" if v is None else f"{v:.2f}".replace(".", ",")
+
+
 @app.get("/export.csv")
 def export_csv(month: str | None = None, status: str | None = None, category: str | None = None, q: str | None = None):
     w, a = _filters(month, status, category, q)
     with db.get() as c:
         rows = c.execute(f"SELECT * FROM expenses{w} ORDER BY date", a).fetchall()
-    buf = io.StringIO()
-    buf.write("﻿")
-    wr = csv.writer(buf, delimiter=";")
-    wr.writerow(["Date", "Fournisseur", "Catégorie", "Événement", "Date événement", "Nb billets", "N° pièce", "HT", "TVA", "Taux TVA", "TTC", "Devise",
-                 "Paiement", "Compte destinataire", "Statut", "Notes", "Pièce jointe"])
-    fr = lambda v: "" if v is None else f"{v:.2f}".replace(".", ",")
+    out = []
     for r in rows:
         if r["status"] == "ignore" and status != "ignore":
             continue
-        wr.writerow([r["date"], r["vendor"], r["category"], r["event_name"], r["event_date"], r["quantity"], r["invoice_number"], fr(r["amount_ht"]), fr(r["vat"]),
-                     r["vat_rate"] or "", fr(r["amount_ttc"]), r["currency"], r["payment_method"], r["email_to"],
-                     r["status"], r["notes"], r["attachment"]])
-    name = f"depenses_{month or 'toutes'}.csv"
-    return StreamingResponse(iter([buf.getvalue()]), media_type="text/csv",
-                             headers={"Content-Disposition": f'attachment; filename="{name}"'})
+        out.append([r["date"], r["vendor"], r["category"], compta.PCG.get(r["category"] or "Autre", compta.PCG["Autre"])[0],
+                    r["event_name"], r["event_date"], r["quantity"], r["invoice_number"], _fr(r["amount_ht"]), _fr(r["vat"]),
+                    r["vat_rate"] or "", _fr(r["amount_ttc"]), _fr(r["resale_price"]), _fr(r["resale_fees"]),
+                    _fr(compta.margin(r)), r["sold_at"], r["payment_method"], r["email_to"],
+                    STATUS_LABELS.get(r["status"]), r["notes"], r["attachment"]])
+    return _csv_response(["Date", "Fournisseur", "Catégorie", "Compte", "Événement", "Date événement", "Nb billets",
+                          "N° pièce", "HT", "TVA", "Taux TVA", "TTC", "Prix revente", "Frais revente", "Marge",
+                          "Vendu le", "Paiement", "Compte destinataire", "Statut", "Notes", "Pièce jointe"],
+                         out, f"depenses_{month or 'toutes'}.csv")
 
 
-# ---------- Boîtes mail ----------
+# ---------- Billets ----------
 
-@app.get("/comptes", response_class=HTMLResponse)
-def accounts(request: Request, error: str | None = None, msg: str | None = None):
+@app.get("/billets", response_class=HTMLResponse)
+def tickets(request: Request, vue: str = "a_venir"):
+    today = date.today().isoformat()
+    cond = {
+        "a_venir": "(event_date IS NULL OR event_date >= ?)",
+        "invendus": "resale_price IS NULL AND (event_date IS NULL OR event_date >= ?)",
+        "vendus": "resale_price IS NOT NULL AND ? IS NOT NULL",
+        "passes": "event_date < ?",
+    }.get(vue, "(event_date IS NULL OR event_date >= ?)")
+    with db.get() as c:
+        rows = c.execute(f"""SELECT * FROM expenses WHERE status!='ignore' AND category='Billetterie' AND {cond}
+                             ORDER BY COALESCE(event_date, '9999'), date""", (today,)).fetchall()
+        s = c.execute("""SELECT COUNT(*) n, COALESCE(SUM(quantity),0) billets, COALESCE(SUM(amount_ttc),0) cout,
+                         COALESCE(SUM(resale_price),0) ventes,
+                         COALESCE(SUM(CASE WHEN resale_price IS NOT NULL THEN resale_price-COALESCE(resale_fees,0)-amount_ttc END),0) marge,
+                         SUM(CASE WHEN resale_price IS NOT NULL THEN 1 ELSE 0 END) vendus,
+                         COALESCE(SUM(CASE WHEN resale_price IS NOT NULL THEN amount_ttc END),0) cout_vendus
+                         FROM expenses WHERE status!='ignore' AND category='Billetterie'""").fetchone()
+    roi = (s["marge"] / s["cout_vendus"] * 100) if s["cout_vendus"] else None
+    return render(request, "tickets.html", dict(rows=rows, s=s, roi=roi, vue=vue, today=today,
+                                                margin=compta.margin))
+
+
+# ---------- Compta ----------
+
+@app.get("/compta", response_class=HTMLResponse)
+def accounting(request: Request, annee: int | None = None, par: str = "trimestre"):
+    with db.get() as c:
+        years = [int(r[0]) for r in c.execute(
+            "SELECT DISTINCT substr(date,1,4) FROM expenses WHERE date IS NOT NULL AND status!='ignore' ORDER BY 1 DESC")]
+        annee = annee or (years[0] if years else date.today().year)
+        report = compta.vat_report(c, annee, par)
+        by_acc = [dict(r) for r in c.execute(
+            """SELECT COALESCE(category,'Autre') category, SUM(COALESCE(amount_ht, amount_ttc-COALESCE(vat,0))) ht,
+                      SUM(vat) vat, SUM(amount_ttc) ttc, COUNT(*) n
+               FROM expenses WHERE status!='ignore' AND substr(date,1,4)=? GROUP BY category""", (str(annee),))]
+        missing = c.execute("""SELECT COUNT(*) FROM expenses WHERE status!='ignore' AND substr(date,1,4)=?
+                               AND (amount_ttc IS NULL OR (vat IS NULL AND amount_ht IS NULL))""", (str(annee),)).fetchone()[0]
+        pending = c.execute("SELECT COUNT(*) FROM expenses WHERE status='a_valider' AND substr(date,1,4)=?", (str(annee),)).fetchone()[0]
+    accounts: dict[str, dict] = {}
+    for r in by_acc:
+        num, lib = compta.PCG.get(r["category"], compta.PCG["Autre"])
+        a = accounts.setdefault(num, {"compte": num, "libelle": lib, "ht": 0, "vat": 0, "ttc": 0, "n": 0, "cats": []})
+        for k in ("ht", "vat", "ttc", "n"):
+            a[k] += r[k] or 0
+        a["cats"].append(r["category"])
+    accounts_l = sorted(accounts.values(), key=lambda a: a["compte"])
+    return render(request, "compta.html", dict(years=years or [annee], annee=annee, par=par, report=report,
+                                               accounts=accounts_l, missing=missing, pending=pending,
+                                               total_ht=sum(a["ht"] for a in accounts_l),
+                                               total_vat=sum(a["vat"] for a in accounts_l),
+                                               total_ttc=sum(a["ttc"] for a in accounts_l)))
+
+
+@app.get("/compta/journal.csv")
+def journal_csv(annee: int, valides: int = 0):
+    with db.get() as c:
+        rows = c.execute(f"""SELECT * FROM expenses WHERE status {"= 'valide'" if valides else "!= 'ignore'"}
+                             AND substr(date,1,4)=? ORDER BY date, id""", (str(annee),)).fetchall()
+    lines = compta.journal_lines(rows)
+    out = [[ln["journal"], (ln["date"] or "").replace("-", ""), ln["piece"], ln["compte"], ln["compte_lib"],
+            ln["libelle"], _fr(ln["debit"]), _fr(ln["credit"])] for ln in lines]
+    return _csv_response(["Journal", "Date", "Pièce", "Compte", "Libellé compte", "Libellé écriture", "Débit", "Crédit"],
+                         out, f"journal_achats_{annee}.csv")
+
+
+@app.get("/compta/tva.csv")
+def vat_csv(annee: int, par: str = "trimestre"):
+    with db.get() as c:
+        rep = compta.vat_report(c, annee, par)
+    out = []
+    for p in rep:
+        for t in p["taux"]:
+            out.append([annee, f"{'T' if par == 'trimestre' else 'M'}{p['periode']}",
+                        "" if t["rate"] is None else str(t["rate"]).replace(".", ","), _fr(t["ht"]), _fr(t["vat"]),
+                        _fr(t["ttc"]), t["n"]])
+    return _csv_response(["Année", "Période", "Taux", "Base HT", "TVA déductible", "TTC", "Pièces"], out,
+                         f"tva_deductible_{annee}.csv")
+
+
+# ---------- Réglages ----------
+
+@app.get("/reglages", response_class=HTMLResponse)
+def settings(request: Request, error: str | None = None, msg: str | None = None, tab: str = "boites"):
     with db.get() as c:
         rows = c.execute("SELECT a.*, (SELECT COUNT(*) FROM expenses e WHERE e.account_id=a.id) n FROM accounts a").fetchall()
-    return templates.TemplateResponse(request, "accounts.html", dict(rows=rows, presets=PRESETS, error=error, msg=msg))
+    return render(request, "settings.html", dict(rows=rows, presets=PRESETS, error=error, msg=msg, tab=tab,
+                                                 claude_model=config.CLAUDE_MODEL, interval=config.SYNC_INTERVAL_MIN,
+                                                 custom_pw=bool(db.get_setting("password_hash"))))
 
 
-@app.post("/comptes")
+@app.post("/reglages/boites")
 def account_add(request: Request, label: str = Form(...), provider: str = Form("autre"), host: str = Form(""),
                 port: int = Form(993), username: str = Form(...), password: str = Form(...),
                 folder: str = Form("INBOX"), since_date: str = Form("")):
-    host = host.strip() or PRESETS.get(provider, ("",))[0]
+    host = host.strip() or PRESETS.get(provider, ("", ""))[1]
     if not host:
-        return RedirectResponse("/comptes?error=" + quote("Indiquez le serveur IMAP"), status_code=303)
-    err = imap_sync.test_connection(host, port, username, password, folder or "INBOX")
+        return settings(request, error="Indiquez le serveur IMAP.")
+    err = imap_sync.test_connection(host, port, username.strip(), password, folder or "INBOX")
     if err:
-        return accounts(request, error=f"Connexion impossible : {err}")
+        return settings(request, error=f"Connexion impossible : {err}")
     with db.get() as c:
         c.execute("INSERT INTO accounts (label, host, port, username, password_enc, folder, since_date) VALUES (?,?,?,?,?,?,?)",
-                  (label, host, port, username, crypto.encrypt(password), folder or "INBOX", since_date or None))
+                  (label, host, port, username.strip(), crypto.encrypt(password), folder or "INBOX", since_date or None))
         aid = c.execute("SELECT last_insert_rowid()").fetchone()[0]
     _background(imap_sync.sync_account, aid)
-    return RedirectResponse("/comptes?msg=" + quote("Boîte ajoutée, première relève lancée"), status_code=303)
+    return RedirectResponse("/reglages?msg=" + quote("Boîte ajoutée. Première relève en cours."), status_code=303)
 
 
-@app.post("/comptes/{aid}/supprimer")
+@app.post("/reglages/boites/{aid}/modifier")
+def account_edit(aid: int, label: str = Form(...), folder: str = Form("INBOX"), active: str = Form(""),
+                 password: str = Form("")):
+    with db.get() as c:
+        c.execute("UPDATE accounts SET label=?, folder=?, active=? WHERE id=?", (label, folder or "INBOX", 1 if active else 0, aid))
+        if password:
+            c.execute("UPDATE accounts SET password_enc=? WHERE id=?", (crypto.encrypt(password), aid))
+    return RedirectResponse("/reglages?msg=" + quote("Boîte mise à jour."), status_code=303)
+
+
+@app.post("/reglages/boites/{aid}/supprimer")
 def account_delete(aid: int):
     with db.get() as c:
         c.execute("DELETE FROM accounts WHERE id=?", (aid,))
-    return RedirectResponse("/comptes", status_code=303)
+    return RedirectResponse("/reglages?msg=" + quote("Boîte supprimée. Ses dépenses sont conservées."), status_code=303)
 
 
-@app.post("/comptes/{aid}/relever")
+@app.post("/reglages/boites/{aid}/relever")
 def account_sync(aid: int):
     _background(imap_sync.sync_account, aid)
-    return RedirectResponse("/comptes?msg=" + quote("Relève lancée, rechargez la page dans un moment"), status_code=303)
+    return RedirectResponse("/reglages?msg=" + quote("Relève lancée. Rechargez dans un moment."), status_code=303)
 
 
 @app.post("/relever")
-def sync_all():
+def sync_all(request: Request):
     _background(imap_sync.sync_all)
-    return RedirectResponse("/", status_code=303)
+    return RedirectResponse(request.headers.get("referer") or "/", status_code=303)
 
 
-_sync_lock = threading.Lock()
+@app.get("/api/statut")
+def sync_status():
+    with db.get() as c:
+        acc = [dict(r) for r in c.execute("SELECT id, label, last_sync, last_error FROM accounts")]
+        n = c.execute("SELECT COUNT(*) FROM expenses WHERE status='a_valider'").fetchone()[0]
+    return JSONResponse({"syncing": _sync_lock.locked(), "accounts": acc, "a_valider": n})
 
 
-def _background(fn, *args):
-    def run():
-        with _sync_lock:
-            try:
-                fn(*args)
-            except Exception as e:
-                print(f"[sync] {e}")
-    threading.Thread(target=run, daemon=True).start()
+@app.post("/reglages/mot-de-passe")
+def change_password(request: Request, current: str = Form(...), new: str = Form(...), confirm: str = Form(...)):
+    if not _check_pw(current):
+        return settings(request, error="Mot de passe actuel incorrect.", tab="securite")
+    if len(new) < 10 or new != confirm:
+        return settings(request, error="Le nouveau mot de passe doit faire au moins 10 caractères et être confirmé.", tab="securite")
+    db.set_setting("password_hash", _hash_pw(new))
+    return RedirectResponse("/reglages?tab=securite&msg=" + quote("Mot de passe modifié."), status_code=303)

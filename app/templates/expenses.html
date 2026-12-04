@@ -1,0 +1,43 @@
+{% extends "base.html" %}{% block body %}
+<div class="head">
+  <div><h1>Dépenses</h1><div class="sub">{{ totals.n }} pièce{{ 's' if totals.n != 1 }} · {{ totals.ttc|eur }} TTC · TVA {{ totals.vat|eur }}</div></div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <form method="post" action="/relever"><button class="btn sec" data-sync>{{ icon('sync') }}<span class="hide-m">Relever</span></button></form>
+    <a class="btn sec" href="/export.csv?{{ qs }}">{{ icon('download') }}<span class="hide-m">Export CSV</span></a>
+    <a class="btn" href="/nouvelle">{{ icon('plus') }}Ajouter</a>
+  </div>
+</div>
+<div class="card" style="margin-bottom:16px">
+  <form class="filters" method="get">
+    <label>Statut<select name="status" onchange="this.form.submit()"><option value="">Tous</option>
+      {% for s, l in STATUS_LABELS.items() %}<option value="{{ s }}" {{ 'selected' if s==f.status }}>{{ l }}</option>{% endfor %}</select></label>
+    <label>Mois<select name="month" onchange="this.form.submit()"><option value="">Tous</option>{% for m in months %}<option {{ 'selected' if m==f.month }}>{{ m }}</option>{% endfor %}</select></label>
+    <label>Catégorie<select name="category" onchange="this.form.submit()"><option value="">Toutes</option>{% for c in categories %}<option {{ 'selected' if c==f.category }}>{{ c }}</option>{% endfor %}</select></label>
+    <label style="flex:2 1 220px">Recherche<input name="q" value="{{ f.q }}" placeholder="Fournisseur, artiste, n° de commande, adresse…"></label>
+    <button class="btn sec">Filtrer</button>{% if qs %}<a class="btn ghost" href="/depenses">Effacer</a>{% endif %}
+  </form>
+</div>
+<form method="post" action="/depenses/valider" class="card">
+  <input type="hidden" name="back" value="/depenses?{{ qs }}">
+  <div data-bulk hidden style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap">
+    <b><span data-count>0</span> sélectionnée(s)</b>
+    <button class="btn sm" name="action" value="valide">{{ icon('check') }}Valider</button>
+    <button class="btn sm sec" name="action" value="ignore">Ignorer</button>
+    <button class="btn sm ghost" name="action" value="a_valider">Remettre à valider</button>
+  </div>
+  {% if rows %}<div class="table-wrap"><table>
+    <thead><tr><th style="width:28px"><input type="checkbox" onclick="toggleAll(this)" style="min-height:auto;width:auto"></th>
+      <th>Date</th><th>Fournisseur</th><th class="hide-m">Catégorie</th><th class="hide-m">Compte mail</th><th class="n hide-m">HT</th><th class="n hide-m">TVA</th><th class="n">TTC</th><th>Statut</th></tr></thead>
+    <tbody>{% for r in rows %}<tr class="{{ r.status }}">
+      <td><input type="checkbox" name="ids" value="{{ r.id }}" onchange="updateBulk()" style="min-height:auto;width:auto"></td>
+      <td style="white-space:nowrap">{{ r.date|fdate or '?' }}</td>
+      <td><a href="/depense/{{ r.id }}" class="cell-main" style="color:inherit">{{ r.vendor or '?' }}</a>{% if r.attachment %} <span class="muted" title="Pièce jointe">📎</span>{% endif %}
+        <div class="cell-sub">{{ r.event_name or r.email_subject or '' }}</div></td>
+      <td class="hide-m"><span class="pill">{{ r.category }}</span></td>
+      <td class="hide-m cell-sub">{{ r.email_to or '' }}</td>
+      <td class="n hide-m">{{ r.amount_ht|eur }}</td><td class="n hide-m">{{ r.vat|eur }}</td><td class="n"><b>{{ r.amount_ttc|eur }}</b></td>
+      <td><span class="pill {{ r.status }}">{{ STATUS_LABELS[r.status] }}</span></td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<div class="empty">{{ icon('inbox') }}<div>Aucune dépense ici. Ajoute une boîte mail dans <a href="/reglages">Réglages</a>, ou un ticket à la main.</div></div>{% endif %}
+</form>
+{% endblock %}
