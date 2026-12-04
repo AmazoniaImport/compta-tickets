@@ -1,0 +1,286 @@
+"""Détection des e-mails d'achat et extraction des données comptables.
+
+Deux moteurs :
+- par règles (toujours disponible, gratuit) ;
+- Claude (si ANTHROPIC_API_KEY est définie), plus fiable sur les tickets difficiles.
+"""
+import json
+import re
+import unicodedata
+from datetime import date, datetime
+from typing import Optional
+
+from . import config
+
+PURCHASE_KEYWORDS = [
+    "facture", "invoice", "reçu", "recu", "receipt", "ticket", "votre commande",
+    "confirmation de commande", "order confirmation", "votre achat", "paiement",
+    "payment", "avoir", "note de frais", "bon de commande", "votre abonnement",
+    "your order", "purchase", "vos billets", "your tickets", "e-ticket", "billet", "achat", "montant ttc", "total ttc",
+]
+NEGATIVE_KEYWORDS = ["newsletter", "désabonner de la newsletter", "webinar", "promo exclusive"]
+
+MONTHS_FR = {
+    "janvier": 1, "février": 2, "fevrier": 2, "mars": 3, "avril": 4, "mai": 5, "juin": 6,
+    "juillet": 7, "août": 8, "aout": 8, "septembre": 9, "octobre": 10, "novembre": 11,
+    "décembre": 12, "decembre": 12,
+    "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8,
+    "sep": 9, "oct": 10, "nov": 11, "dec": 12,
+}
+
+CATEGORY_RULES = [
+    ("Billetterie", ["ticketmaster", "see tickets", "seetickets", "fnac spectacles", "francebillet", "digitick", "dice.fm", "weezevent", "eventbrite", "shotgun", "billetterie", "billet", "e-ticket", "stubhub", "viagogo", "axs.com", "livenation", "live nation", "stade de france", "accor arena", "paris saint-germain", "psg"]),
+    ("Carburant", ["total energies", "totalenergies", "esso", "shell", "bp ", "carburant", "gazole", "sp95", "sp98", "station"]),
+    ("Transport", ["sncf", "uber", "bolt", "blablacar", "air france", "easyjet", "ryanair", "péage", "peage", "parking", "taxi", "ratp", "train"]),
+    ("Restauration", ["restaurant", "deliveroo", "uber eats", "just eat", "mcdonald", "brasserie", "boulangerie", "café", "repas"]),
+    ("Hébergement", ["hotel", "hôtel", "booking.com", "airbnb", "ibis", "nuitée"]),
+    ("Logiciels & abonnements", ["abonnement", "subscription", "google workspace", "microsoft 365", "adobe", "notion", "canva", "openai", "anthropic", "github", "shopify", "saas", "licence"]),
+    ("Télécom & internet", ["orange", "sfr", "bouygues", "free mobile", "freebox", "ovh", "o2switch", "hostinger", "ionos", "forfait", "box internet"]),
+    ("Matériel informatique", ["apple", "ldlc", "materiel.net", "boulanger", "darty", "fnac", "ordinateur", "écran", "clavier", "souris"]),
+    ("Énergie", ["edf", "engie", "électricité", "electricite", "gaz", "eau"]),
+    ("Assurance", ["assurance", "axa", "maif", "macif", "allianz", "hiscox"]),
+    ("Banque & frais", ["frais bancaires", "commission", "stripe fee", "paypal fee", "qonto", "shine"]),
+    ("Publicité", ["facebook ads", "meta ads", "google ads", "publicité", "advertising"]),
+    ("Fournitures", ["bureau vallée", "office depot", "fournitures", "papeterie", "amazon", "cdiscount", "leroy merlin", "castorama", "ikea"]),
+]
+
+AMOUNT = r"(-?\d{1,3}(?:[ .  ]\d{3})*(?:[.,]\d{2})|-?\d+(?:[.,]\d{2}))"
+CURRENCY = r"\s*(?:€|eur|euros?)?"
+
+
+def _norm(s: str) -> str:
+    return unicodedata.normalize("NFC", s or "").lower()
+
+
+def parse_amount(s: str) -> Optional[float]:
+    s = s.strip().replace(" ", " ").replace(" ", " ")
+    s = re.sub(r"[€a-zA-Z\s]", "", s) if not re.search(r"\d \d{3}", s) else s.replace(" ", "")
+    s = s.replace(" ", "")
+    if "," in s and "." in s:
+        if s.rfind(",") > s.rfind("."):
+            s = s.replace(".", "").replace(",", ".")
+        else:
+            s = s.replace(",", "")
+    elif "," in s:
+        s = s.replace(",", ".")
+    elif s.count(".") > 1:
+        head, _, tail = s.rpartition(".")
+        s = head.replace(".", "") + "." + tail
+    try:
+        return round(float(s), 2)
+    except ValueError:
+        return None
+
+
+def is_purchase_email(subject: str, body: str, attachment_names: list[str]) -> bool:
+    text = _norm(f"{subject}\n{body[:4000]}")
+    names = _norm(" ".join(attachment_names))
+    if any(k in text for k in NEGATIVE_KEYWORDS) and not attachment_names:
+        return False
+    hits = sum(1 for k in PURCHASE_KEYWORDS if k in text)
+    has_money = bool(re.search(AMOUNT + r"\s*(€|eur)", text)) or "€" in text
+    pdf_like = any(k in names for k in ["facture", "invoice", "receipt", "recu", "reçu", "ticket", "order"])
+    return pdf_like or (hits >= 1 and has_money) or hits >= 3
+
+
+def _find_labeled_amount(text: str, labels: list[str]) -> Optional[float]:
+    for label in labels:
+        for m in re.finditer(label + r"[^\d\n-]{0,40}" + AMOUNT + CURRENCY, text, re.IGNORECASE):
+            v = parse_amount(m.group(1))
+            if v is not None:
+                return v
+    return None
+
+
+def find_date(text: str) -> Optional[str]:
+    patterns = [
+        (r"\b(\d{1,2})[/.-](\d{1,2})[/.-](20\d{2})\b", "dmy"),
+        (r"\b(20\d{2})-(\d{2})-(\d{2})\b", "ymd"),
+        (r"\b(\d{1,2})[/.-](\d{1,2})[/.-](\d{2})\b", "dmy2"),
+        (r"\b(\d{1,2})(?:er)?\s+([a-zéûè]+)\.?\s+(20\d{2})\b", "dMy"),
+        (r"\b([a-z]+)\.?\s+(\d{1,2}),?\s+(20\d{2})\b", "Mdy"),
+    ]
+    low = _norm(text)
+    for pat, kind in patterns:
+        for m in re.finditer(pat, low):
+            try:
+                a, b, c = m.groups()
+                if kind == "dmy":
+                    d = date(int(c), int(b), int(a))
+                elif kind == "ymd":
+                    d = date(int(a), int(b), int(c))
+                elif kind == "dmy2":
+                    d = date(2000 + int(c), int(b), int(a))
+                elif kind == "dMy":
+                    if b not in MONTHS_FR:
+                        continue
+                    d = date(int(c), MONTHS_FR[b], int(a))
+                else:
+                    if a[:3] not in MONTHS_FR and a not in MONTHS_FR:
+                        continue
+                    d = date(int(c), MONTHS_FR.get(a, MONTHS_FR.get(a[:3])), int(b))
+                if 2000 <= d.year <= datetime.now().year + 1:
+                    return d.isoformat()
+            except (ValueError, TypeError):
+                continue
+    return None
+
+
+def guess_category(text: str) -> str:
+    low = _norm(text)
+    for cat, kws in CATEGORY_RULES:
+        if any(k in low for k in kws):
+            return cat
+    return "Autre"
+
+
+def vendor_from_sender(sender: str) -> str:
+    m = re.match(r'\s*"?([^"<]+?)"?\s*<([^>]+)>', sender or "")
+    if m and m.group(1).strip():
+        name = m.group(1).strip()
+    else:
+        addr = (sender or "").strip("<> ")
+        domain = addr.split("@")[-1] if "@" in addr else addr
+        parts = domain.split(".")
+        name = parts[-2] if len(parts) >= 2 else domain
+    name = re.sub(r"\b(no-?reply|noreply|ne pas répondre|notifications?|factur\w*|billing)\b", "", name, flags=re.I)
+    return name.strip(" -|·") or sender
+
+
+def extract_rules(text: str, subject: str = "", sender: str = "", email_date: Optional[str] = None) -> dict:
+    full = f"{subject}\n{text}"
+    ttc = _find_labeled_amount(full, [
+        r"total\s*ttc", r"montant\s*ttc", r"net\s*[àa]\s*payer", r"total\s*[àa]\s*payer",
+        r"montant\s*total", r"total\s*pay[ée]", r"montant\s*pay[ée]", r"amount\s*paid",
+        r"total\s*\(ttc\)", r"grand\s*total", r"order\s*total", r"\btotal\b", r"\bmontant\b",
+    ])
+    ht = _find_labeled_amount(full, [r"total\s*ht", r"montant\s*ht", r"sous-?total", r"subtotal"])
+    vat = _find_labeled_amount(full, [r"total\s*tva", r"montant\s*tva", r"\btva\b(?:\s*\d{1,2}(?:[.,]\d+)?\s*%)?", r"\bvat\b(?:\s*\d{1,2}(?:[.,]\d+)?\s*%)?", r"\btax\b"])
+    rate = None
+    m = re.search(r"(?:tva|vat)[^\d\n]{0,15}(20|10|5[.,]5|2[.,]1)\s*%", full, re.I) or \
+        re.search(r"(20|10|5[.,]5|2[.,]1)\s*%\s*(?:tva|vat)", full, re.I)
+    if m:
+        rate = float(m.group(1).replace(",", "."))
+    # Cohérence : compléter ce qui manque
+    if ttc is not None and vat is not None and ht is None:
+        ht = round(ttc - vat, 2)
+    if ttc is not None and ht is not None and vat is None and ttc >= ht:
+        vat = round(ttc - ht, 2)
+    if ttc is None and ht is not None and vat is not None:
+        ttc = round(ht + vat, 2)
+    if ttc is None:
+        euros = [parse_amount(x) for x in re.findall(AMOUNT + r"\s*(?:€|eur)", full, re.I)]
+        euros = [e for e in euros if e is not None]
+        if euros:
+            ttc = max(euros)
+    if vat is None and ttc is not None and rate:
+        vat = round(ttc - ttc / (1 + rate / 100), 2)
+        ht = round(ttc - vat, 2)
+    if rate is None and ht and vat:
+        r = round(vat / ht * 100, 1)
+        rate = min([20.0, 10.0, 5.5, 2.1], key=lambda x: abs(x - r)) if abs(min([20, 10, 5.5, 2.1], key=lambda x: abs(x - r)) - r) < 0.6 else r
+
+    inv = re.search(r"(?:facture|invoice|commande|order|reçu|receipt)\s*(?:n[°o]\.?|#|num[ée]ro)\s*[:\s]*([A-Z0-9][A-Z0-9\-_/]{2,})", full, re.I)
+    pay = None
+    lowfull = _norm(full)
+    for k, v in [("carte", "Carte bancaire"), ("cb ", "Carte bancaire"), ("visa", "Carte bancaire"), ("mastercard", "Carte bancaire"),
+                 ("paypal", "PayPal"), ("virement", "Virement"), ("prélèvement", "Prélèvement"), ("espèces", "Espèces")]:
+        if k in lowfull:
+            pay = v
+            break
+    vendor = vendor_from_sender(sender)
+    return {
+        "date": find_date(full) or email_date,
+        "vendor": vendor,
+        "amount_ttc": ttc,
+        "amount_ht": ht,
+        "vat": vat,
+        "vat_rate": rate,
+        "currency": "EUR",
+        "category": guess_category(f"{vendor} {full}"),
+        "invoice_number": inv.group(1) if inv else None,
+        "payment_method": pay,
+        "engine": "regles",
+    }
+
+
+CLAUDE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "is_purchase": {"type": "boolean", "description": "true si c'est une preuve d'achat (facture, ticket, reçu, confirmation de paiement)"},
+        "date": {"type": ["string", "null"], "description": "Date d'achat au format AAAA-MM-JJ"},
+        "vendor": {"type": ["string", "null"]},
+        "amount_ttc": {"type": ["number", "null"]},
+        "amount_ht": {"type": ["number", "null"]},
+        "vat": {"type": ["number", "null"]},
+        "vat_rate": {"type": ["number", "null"]},
+        "currency": {"type": "string"},
+        "category": {"type": "string", "enum": config.CATEGORIES},
+        "invoice_number": {"type": ["string", "null"]},
+        "payment_method": {"type": ["string", "null"]},
+    },
+    "required": ["is_purchase", "date", "vendor", "amount_ttc", "amount_ht", "vat", "vat_rate",
+                 "currency", "category", "invoice_number", "payment_method"],
+    "additionalProperties": False,
+}
+
+
+def extract_claude(text: str, subject: str, sender: str, email_date: Optional[str],
+                   file_data: Optional[bytes] = None, file_type: Optional[str] = None) -> Optional[dict]:
+    """Extraction par Claude. Renvoie None en cas d'échec (on garde alors le résultat des règles)."""
+    import anthropic
+
+    client = anthropic.Anthropic()
+    prompt = (
+        "Voici un e-mail reçu par un professionnel français. Extrais les données comptables de l'achat. "
+        "Montants en nombre décimal (point), sans symbole. Si une donnée est absente, mets null. "
+        f"Date de réception de l'e-mail : {email_date or 'inconnue'}.\n\n"
+        f"Expéditeur : {sender}\nObjet : {subject}\n\n---\n{text[:30000]}"
+    )
+    try:
+        response = client.beta.messages.create(
+            model=config.CLAUDE_MODEL,
+            max_tokens=2000,
+            betas=["server-side-fallback-2026-07-01"],
+            fallbacks="default",
+            output_config={"effort": "low", "format": {"type": "json_schema", "schema": CLAUDE_SCHEMA}},
+            messages=[{"role": "user", "content": _content(prompt, file_data, file_type)}],
+        )
+    except anthropic.APIError as e:  # réseau, quota, clé invalide…
+        print(f"[claude] erreur API : {e}")
+        return None
+    if response.stop_reason == "refusal":
+        return None
+    txt = next((b.text for b in response.content if b.type == "text"), None)
+    if not txt:
+        return None
+    data = json.loads(txt)
+    data["engine"] = "claude"
+    return data
+
+
+def _content(prompt: str, file_data: Optional[bytes], file_type: Optional[str]):
+    """Joint le PDF ou la photo du ticket pour que Claude le lise directement (utile pour les scans)."""
+    import base64
+    if not file_data or len(file_data) > 20_000_000:
+        return prompt
+    b64 = base64.standard_b64encode(file_data).decode()
+    if file_type == "application/pdf":
+        block = {"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": b64}}
+    elif file_type in ("image/jpeg", "image/png", "image/gif", "image/webp"):
+        block = {"type": "image", "source": {"type": "base64", "media_type": file_type, "data": b64}}
+    else:
+        return prompt
+    return [block, {"type": "text", "text": prompt}]
+
+
+def extract(text: str, subject: str = "", sender: str = "", email_date: Optional[str] = None,
+            file_data: Optional[bytes] = None, file_type: Optional[str] = None) -> dict:
+    result = extract_rules(text, subject, sender, email_date)
+    if config.USE_CLAUDE:
+        ai = extract_claude(text, subject, sender, email_date, file_data, file_type)
+        if ai:
+            for k, v in ai.items():
+                if v not in (None, ""):
+                    result[k] = v
+    return result

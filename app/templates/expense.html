@@ -1,0 +1,25 @@
+{% extends "base.html" %}{% block body %}
+<div class="grid2">
+<div class="card">
+<h2 style="margin-top:0">{{ e.vendor or "Dépense" }}</h2>
+<p class="muted">{{ e.email_subject }}<br>De : {{ e.email_from }}{% if e.email_to %}<br>À : {{ e.email_to }}{% endif %}<br>Extraction : {{ e.extraction }}</p>
+<form method="post">
+<div class="row"><label>Date<input type="date" name="date" value="{{ e.date or '' }}"></label><label>Fournisseur<input name="vendor" value="{{ e.vendor or '' }}"></label></div>
+<div class="row"><label>Montant HT<input name="amount_ht" value="{{ e.amount_ht if e.amount_ht is not none else '' }}"></label>
+<label>TVA<input name="vat" value="{{ e.vat if e.vat is not none else '' }}"></label>
+<label>Taux TVA %<input name="vat_rate" value="{{ e.vat_rate if e.vat_rate is not none else '' }}"></label>
+<label>Montant TTC<input name="amount_ttc" value="{{ e.amount_ttc if e.amount_ttc is not none else '' }}"></label></div>
+<div class="row"><label>Catégorie<select name="category">{% for c in categories %}<option {% if c==e.category %}selected{% endif %}>{{ c }}</option>{% endfor %}</select></label>
+<label>N° de pièce<input name="invoice_number" value="{{ e.invoice_number or '' }}"></label>
+<label>Paiement<input name="payment_method" value="{{ e.payment_method or '' }}"></label></div>
+<label>Notes<textarea name="notes" rows="2">{{ e.notes or '' }}</textarea></label>
+<input type="hidden" name="status" value="valide">
+<button class="btn">✓ Valider</button> <a class="btn sec" href="/">Retour</a>
+</form>
+<form method="post" action="/depense/{{ e.id }}/supprimer" style="margin-top:10px"><button class="btn sec">Ignorer (pas une dépense)</button></form>
+</div>
+<div class="card">{% if e.attachment %}
+{% if e.attachment.lower().endswith('.pdf') %}<iframe src="/piece/{{ e.attachment }}"></iframe>{% else %}<img class="prev" src="/piece/{{ e.attachment }}">{% endif %}
+{% else %}<p class="muted">Pas de pièce jointe : les données viennent du corps de l'e-mail.</p>{% endif %}</div>
+</div>
+{% endblock %}

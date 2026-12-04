@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Compta tickets</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1d2330;--muted:#6b7280;--line:#e5e7eb;--accent:#2f6fed;--warn:#b45309;--ok:#15803d;--bad:#b91c1c}
+*{box-sizing:border-box}body{margin:0;font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:var(--card);border-bottom:1px solid var(--line);padding:10px 24px;display:flex;gap:20px;align-items:center}
+header b{font-size:17px}header a{color:var(--ink);text-decoration:none}header a:hover{color:var(--accent)}header .sp{flex:1}
+main{max-width:1200px;margin:24px auto;padding:0 16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px;margin-bottom:16px}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;text-transform:uppercase;letter-spacing:.03em;color:var(--muted)}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+tr.ignore td{opacity:.45}tr:hover td{background:#fafbff}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
+.kpi .v{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums}.kpi .l{color:var(--muted);font-size:13px}
+input,select,textarea{font:inherit;padding:7px 9px;border:1px solid #cfd4dc;border-radius:7px;background:#fff;width:100%}
+label{display:block;font-size:13px;color:var(--muted);margin-bottom:10px}
+.btn{display:inline-block;background:var(--accent);color:#fff;border:0;border-radius:7px;padding:8px 14px;font:inherit;cursor:pointer;text-decoration:none;width:auto}
+.btn.sec{background:#fff;color:var(--ink);border:1px solid #cfd4dc}.btn.bad{background:var(--bad)}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:end}.row>*{flex:1;min-width:140px}.row>.btn{flex:0}
+.pill{font-size:12px;padding:2px 8px;border-radius:99px;background:#eef2ff;color:#3730a3;white-space:nowrap}
+.pill.a_valider{background:#fff7ed;color:var(--warn)}.pill.valide{background:#ecfdf5;color:var(--ok)}.pill.ignore{background:#f3f4f6;color:var(--muted)}
+.muted{color:var(--muted);font-size:13px}.err{background:#fef2f2;color:var(--bad);padding:10px;border-radius:7px;margin-bottom:12px}
+.msg{background:#ecfdf5;color:var(--ok);padding:10px;border-radius:7px;margin-bottom:12px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media(max-width:800px){.grid2{grid-template-columns:1fr}}
+iframe,img.prev{width:100%;height:75vh;border:1px solid var(--line);border-radius:8px;object-fit:contain}
+</style></head><body>
+<header><b>🧾 Compta tickets</b><a href="/">Dépenses</a><a href="/comptes">Boîtes mail</a><a href="/nouvelle">Ajouter un ticket</a><span class="sp"></span><a href="/logout" class="muted">Déconnexion</a></header>
+<main>{% block body %}{% endblock %}</main></body></html>

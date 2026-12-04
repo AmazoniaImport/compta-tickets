@@ -1,0 +1,34 @@
+{% extends "base.html" %}{% block body %}
+<div class="kpis">
+  <div class="card kpi"><div class="v">{{ totals.ttc|eur or "0,00 €" }}</div><div class="l">Total TTC ({{ totals.n }} pièces)</div></div>
+  <div class="card kpi"><div class="v">{{ totals.ht|eur or "0,00 €" }}</div><div class="l">Total HT</div></div>
+  <div class="card kpi"><div class="v">{{ totals.vat|eur or "0,00 €" }}</div><div class="l">TVA déductible</div></div>
+  <div class="card kpi"><div class="v">{{ to_check }}</div><div class="l"><a href="/?status=a_valider">À valider</a></div></div>
+</div>
+<div class="card">
+<form class="row" method="get">
+  <label>Mois<select name="month"><option value="">Tous</option>{% for m in months %}<option {% if m==f.month %}selected{% endif %}>{{ m }}</option>{% endfor %}</select></label>
+  <label>Statut<select name="status"><option value="">Tous</option>
+    {% for s,l in [("a_valider","À valider"),("valide","Validé"),("ignore","Ignoré")] %}<option value="{{s}}" {% if s==f.status %}selected{% endif %}>{{l}}</option>{% endfor %}</select></label>
+  <label>Catégorie<select name="category"><option value="">Toutes</option>{% for c in categories %}<option {% if c==f.category %}selected{% endif %}>{{ c }}</option>{% endfor %}</select></label>
+  <label>Recherche<input name="q" value="{{ f.q }}" placeholder="fournisseur, objet, adresse…"></label>
+  <button class="btn">Filtrer</button>
+  <a class="btn sec" href="/export.csv?month={{f.month}}&status={{f.status}}&category={{f.category}}&q={{f.q}}">Export CSV</a>
+</form>
+<form method="post" action="/relever" style="margin-top:10px"><button class="btn sec">↻ Relever les boîtes maintenant</button>
+<span class="muted">{% for a in accounts %}{{ a.label }} : {{ a.last_sync or "jamais" }}{% if a.last_error %} ⚠️{% endif %} · {% endfor %}
+{% if use_claude %}Extraction IA activée{% else %}Extraction par règles (IA désactivée){% endif %}</span></form>
+</div>
+<div class="card">
+<table><thead><tr><th>Date</th><th>Fournisseur</th><th>Catégorie</th><th>Compte</th><th class="n">HT</th><th class="n">TVA</th><th class="n">TTC</th><th>Statut</th><th></th></tr></thead><tbody>
+{% for r in rows %}<tr class="{{ r.status }}">
+<td>{{ r.date or "?" }}</td><td><a href="/depense/{{ r.id }}">{{ r.vendor or "?" }}</a><div class="muted">{{ (r.email_subject or "")[:70] }}</div></td>
+<td>{{ r.category }}</td><td class="muted">{{ (r.email_to or "")[:40] }}</td>
+<td class="n">{{ r.amount_ht|eur }}</td><td class="n">{{ r.vat|eur }}</td><td class="n"><b>{{ r.amount_ttc|eur }}</b></td>
+<td><span class="pill {{ r.status }}">{{ {"a_valider":"À valider","valide":"Validé","ignore":"Ignoré"}[r.status] }}</span></td>
+<td>{% if r.attachment %}<a href="/piece/{{ r.attachment }}" target="_blank" title="Pièce jointe">📎</a>{% endif %}</td></tr>
+{% else %}<tr><td colspan="9" class="muted">Aucune dépense. Ajoutez une boîte mail dans « Boîtes mail » puis lancez une relève.</td></tr>{% endfor %}
+</tbody></table></div>
+{% if by_cat %}<div class="card"><h3 style="margin-top:0">Par catégorie</h3><table>
+{% for c in by_cat %}<tr><td>{{ c.category }}</td><td class="n">{{ c.n }}</td><td class="n">{{ c.ttc|eur }}</td></tr>{% endfor %}</table></div>{% endif %}
+{% endblock %}

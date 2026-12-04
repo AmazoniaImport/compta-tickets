@@ -1,0 +1,25 @@
+{% extends "base.html" %}{% block body %}
+{% if error %}<div class="err">{{ error }}</div>{% endif %}{% if msg %}<div class="msg">{{ msg }}</div>{% endif %}
+<div class="card"><h2 style="margin-top:0">Boîtes mail</h2>
+<table><thead><tr><th>Nom</th><th>Serveur</th><th>Identifiant</th><th>Dossier</th><th>Dernière relève</th><th class="n">Dépenses</th><th></th></tr></thead><tbody>
+{% for a in rows %}<tr><td>{{ a.label }}</td><td>{{ a.host }}:{{ a.port }}</td><td>{{ a.username }}</td><td>{{ a.folder }}</td>
+<td>{{ a.last_sync or "jamais" }}{% if a.last_error %}<div class="err">{{ a.last_error }}</div>{% endif %}</td><td class="n">{{ a.n }}</td>
+<td style="white-space:nowrap"><form method="post" action="/comptes/{{a.id}}/relever" style="display:inline"><button class="btn sec">↻ Relever</button></form>
+<form method="post" action="/comptes/{{a.id}}/supprimer" style="display:inline" onsubmit="return confirm('Supprimer cette boîte ? Les dépenses restent.')"><button class="btn sec">✕</button></form></td></tr>
+{% else %}<tr><td colspan="7" class="muted">Aucune boîte configurée.</td></tr>{% endfor %}</tbody></table></div>
+<div class="card"><h3 style="margin-top:0">Ajouter une boîte</h3>
+<form method="post" class="" id="f">
+<div class="row"><label>Nom affiché<input name="label" required placeholder="Gmail perso"></label>
+<label>Fournisseur<select name="provider" id="prov">{% for k,v in presets.items() %}<option value="{{k}}" data-host="{{v[0]}}">{{ k|capitalize }}</option>{% endfor %}</select></label>
+<label>Serveur IMAP<input name="host" id="host" placeholder="mail.mondomaine.fr"></label><label>Port<input name="port" value="993" type="number"></label></div>
+<div class="row"><label>Identifiant (adresse e-mail)<input name="username" required></label>
+<label>Mot de passe d'application<input name="password" type="password" required></label>
+<label>Dossier<input name="folder" value="INBOX"></label><label>Importer depuis le<input type="date" name="since_date"></label></div>
+<button class="btn">Tester et ajouter</button>
+</form>
+<p class="muted"><b>Gmail</b> : activez la validation en 2 étapes puis créez un « mot de passe d'application » (myaccount.google.com/apppasswords).<br>
+<b>Fastmail</b> : Paramètres → Confidentialité et sécurité → Mots de passe d'application, accès « IMAP ».<br>
+<b>mailcow</b> : serveur = le nom d'hôte de votre mailcow (ex. mail.mondomaine.fr), mot de passe de la boîte ou mot de passe d'application.<br>
+Sans date, l'import remonte 90 jours. Les e-mails ne sont jamais modifiés ni marqués comme lus.</p></div>
+<script>const p=document.getElementById('prov'),h=document.getElementById('host');p.onchange=()=>{h.value=p.selectedOptions[0].dataset.host};p.onchange();</script>
+{% endblock %}

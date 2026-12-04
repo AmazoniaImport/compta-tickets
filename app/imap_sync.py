@@ -1,0 +1,189 @@
+"""Relève IMAP : lit les nouveaux e-mails, détecte les achats, enregistre les dépenses."""
+import email
+import hashlib
+import imaplib
+import io
+import re
+from datetime import datetime, timedelta
+from email.header import decode_header, make_header
+from email.utils import parsedate_to_datetime
+from html import unescape
+
+from . import config, crypto, db, extract
+
+MAX_PER_SYNC = 300
+
+
+def _dh(value) -> str:
+    try:
+        return str(make_header(decode_header(value or "")))
+    except Exception:
+        return value or ""
+
+
+def html_to_text(html: str) -> str:
+    html = re.sub(r"(?is)<(script|style).*?</\1>", " ", html)
+    html = re.sub(r"(?i)<br\s*/?>|</(p|div|tr|li|h\d)>", "\n", html)
+    html = re.sub(r"(?i)</t[dh]>", " ", html)
+    text = unescape(re.sub(r"<[^>]+>", " ", html))
+    return re.sub(r"[ \t ]+", " ", re.sub(r"\n\s*\n+", "\n", text)).strip()
+
+
+def pdf_to_text(data: bytes) -> str:
+    try:
+        import pdfplumber
+        with pdfplumber.open(io.BytesIO(data)) as pdf:
+            return "\n".join((p.extract_text() or "") for p in pdf.pages[:10])
+    except Exception as e:
+        print(f"[pdf] lecture impossible : {e}")
+        return ""
+
+
+def parse_message(raw: bytes) -> dict:
+    msg = email.message_from_bytes(raw)
+    body_plain, body_html, attachments = [], [], []
+    for part in msg.walk():
+        if part.is_multipart():
+            continue
+        ctype = part.get_content_type()
+        fname = part.get_filename()
+        payload = part.get_payload(decode=True) or b""
+        if fname or part.get("Content-Disposition", "").lower().startswith("attachment"):
+            fname = _dh(fname) or "piece"
+            if ctype == "application/pdf" or fname.lower().endswith(".pdf") or ctype.startswith("image/"):
+                attachments.append({"name": fname, "type": ctype, "data": payload})
+            continue
+        charset = part.get_content_charset() or "utf-8"
+        try:
+            txt = payload.decode(charset, errors="replace")
+        except LookupError:
+            txt = payload.decode("utf-8", errors="replace")
+        if ctype == "text/plain":
+            body_plain.append(txt)
+        elif ctype == "text/html":
+            body_html.append(txt)
+    plain = "\n".join(body_plain).strip()
+    html_txt = html_to_text("\n".join(body_html)) if body_html else ""
+    # Beaucoup d'e-mails de commande ont une version texte vide ou tronquée : on garde la plus complète.
+    body = plain if len(plain) >= 0.5 * len(html_txt) else html_txt
+    try:
+        d = parsedate_to_datetime(msg.get("Date")).date().isoformat()
+    except Exception:
+        d = None
+    return {
+        "message_id": msg.get("Message-ID") or hashlib.sha1(raw[:2000]).hexdigest(),
+        "subject": _dh(msg.get("Subject")),
+        "from": _dh(msg.get("From")),
+        "to": _dh(msg.get("Delivered-To") or msg.get("X-Original-To") or msg.get("To")),
+        "date": d,
+        "body": body,
+        "attachments": attachments,
+    }
+
+
+def _save_attachment(account_id: int, att: dict) -> str:
+    h = hashlib.sha256(att["data"]).hexdigest()[:16]
+    safe = re.sub(r"[^\w.\-]", "_", att["name"])[-80:]
+    rel = f"{account_id}/{h}_{safe}"
+    path = config.ATTACH_DIR / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists():
+        path.write_bytes(att["data"])
+    return rel
+
+
+def process_message(conn, account_id: int, m: dict) -> int:
+    """Crée les dépenses pour un e-mail. Renvoie le nombre de dépenses créées."""
+    names = [a["name"] for a in m["attachments"]]
+    if not extract.is_purchase_email(m["subject"], m["body"], names):
+        return 0
+    pdfs = [a for a in m["attachments"] if a["type"] == "application/pdf" or a["name"].lower().endswith(".pdf")]
+    sources = []
+    if pdfs:
+        for a in pdfs:
+            pdf_text = pdf_to_text(a["data"])
+            # PDF scanné (sans texte) : on le transmet tel quel à l'IA si elle est activée
+            sources.append((m["body"] + "\n\n" + pdf_text, _save_attachment(account_id, a),
+                            None if pdf_text.strip() else a["data"], "application/pdf"))
+    else:
+        img = next((a for a in m["attachments"] if a["type"].startswith("image/") and len(a["data"]) > 20_000), None)
+        sources.append((m["body"], _save_attachment(account_id, img) if img else None,
+                        img["data"] if img else None, img["type"] if img else None))
+    created = 0
+    for text, att, fdata, ftype in sources:
+        data = extract.extract(text, m["subject"], m["from"], m["date"], fdata, ftype)
+        if data.get("is_purchase") is False:
+            continue
+        if data.get("amount_ttc") is None and not att:
+            continue  # pas de montant ni de pièce : on ignore
+        cur = conn.execute(
+            """INSERT OR IGNORE INTO expenses
+               (account_id, message_id, email_subject, email_from, email_to, date, vendor, amount_ttc, amount_ht,
+                vat, vat_rate, currency, category, invoice_number, payment_method, attachment, extraction)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (account_id, m["message_id"], m["subject"], m["from"], m["to"][:200], data.get("date"), data.get("vendor"),
+             data.get("amount_ttc"), data.get("amount_ht"), data.get("vat"), data.get("vat_rate"),
+             data.get("currency") or "EUR", data.get("category"), data.get("invoice_number"),
+             data.get("payment_method"), att or "", data.get("engine")),
+        )
+        created += cur.rowcount
+    return created
+
+
+def sync_account(account_id: int) -> dict:
+    with db.get() as conn:
+        acc = conn.execute("SELECT * FROM accounts WHERE id=?", (account_id,)).fetchone()
+        if not acc:
+            return {"error": "compte introuvable"}
+        stats = {"lus": 0, "depenses": 0}
+        try:
+            imap = imaplib.IMAP4_SSL(acc["host"], acc["port"], timeout=60)
+            imap.login(acc["username"], crypto.decrypt(acc["password_enc"]))
+            typ, data = imap.select(f'"{acc["folder"]}"', readonly=True)
+            if typ != "OK":
+                raise RuntimeError(f"Dossier introuvable : {acc['folder']}")
+            uv = imap.response("UIDVALIDITY")[1]
+            m = re.search(rb"(\d+)", uv[0]) if uv and uv[0] else None
+            uidvalidity = int(m.group(1)) if m else None
+            last_uid = acc["last_uid"] if acc["uidvalidity"] in (None, uidvalidity) else 0
+            if last_uid:
+                typ, data = imap.uid("SEARCH", None, f"UID {last_uid + 1}:*")
+            else:
+                since = acc["since_date"] or (datetime.now() - timedelta(days=90)).date().isoformat()
+                since_imap = datetime.fromisoformat(since).strftime("%d-%b-%Y")
+                typ, data = imap.uid("SEARCH", None, "SINCE", since_imap)
+            uids = [int(u) for u in (data[0] or b"").split() if int(u) > last_uid][:MAX_PER_SYNC]
+            max_uid = last_uid
+            for uid in uids:
+                typ, msg_data = imap.uid("FETCH", str(uid), "(BODY.PEEK[])")
+                raw = next((p[1] for p in msg_data if isinstance(p, tuple)), None)
+                if raw:
+                    stats["lus"] += 1
+                    stats["depenses"] += process_message(conn, account_id, parse_message(raw))
+                max_uid = max(max_uid, uid)
+                conn.commit()
+            imap.logout()
+            conn.execute("UPDATE accounts SET last_uid=?, uidvalidity=?, last_sync=datetime('now'), last_error=NULL WHERE id=?",
+                         (max_uid, uidvalidity, account_id))
+        except Exception as e:
+            conn.execute("UPDATE accounts SET last_sync=datetime('now'), last_error=? WHERE id=?", (str(e)[:500], account_id))
+            stats["error"] = str(e)
+        return stats
+
+
+def sync_all() -> dict:
+    with db.get() as conn:
+        ids = [r["id"] for r in conn.execute("SELECT id FROM accounts WHERE active=1")]
+    return {i: sync_account(i) for i in ids}
+
+
+def test_connection(host: str, port: int, username: str, password: str, folder: str) -> str | None:
+    """Renvoie None si la connexion marche, sinon le message d'erreur."""
+    try:
+        imap = imaplib.IMAP4_SSL(host, port, timeout=30)
+        imap.login(username, password)
+        typ, _ = imap.select(f'"{folder}"', readonly=True)
+        imap.logout()
+        return None if typ == "OK" else f"Dossier introuvable : {folder}"
+    except Exception as e:
+        return str(e)
