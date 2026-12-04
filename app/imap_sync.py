@@ -179,7 +179,8 @@ def sync_account(account_id: int) -> dict:
                 typ, data = imap.uid("SEARCH", None, f"UID {last_uid + 1}:*")
             else:
                 since = acc["since_date"] or (datetime.now() - timedelta(days=90)).date().isoformat()
-                since_imap = datetime.fromisoformat(since).strftime("%d-%b-%Y")
+                # marge d'un jour : le serveur est en UTC, Math est en Australie (UTC+10)
+                since_imap = (datetime.fromisoformat(since) - timedelta(days=1)).strftime("%d-%b-%Y")
                 typ, data = imap.uid("SEARCH", None, "SINCE", since_imap)
             uids = [int(u) for u in (data[0] or b"").split() if int(u) > last_uid][:MAX_PER_SYNC]
             max_uid = last_uid
@@ -235,6 +236,24 @@ def _search_term(imap, key: str, value: str) -> set[int]:
     return {int(u) for u in data[0].split()}
 
 
+def _scan_folder(imap, acc) -> str:
+    """Gmail : on cherche dans « Tous les messages » pour trouver aussi les mails archivés ou rangés
+    sous un libellé (Billetterie, Tickets…). Les autres boîtes gardent leur dossier."""
+    if "gmail" not in (acc["host"] or "") and "googlemail" not in (acc["host"] or ""):
+        return acc["folder"]
+    try:
+        typ, boxes = imap.list()
+        for b in boxes or []:
+            line = b.decode("utf-8", "replace") if isinstance(b, bytes) else str(b)
+            if "\\All" in line:
+                m = re.search(r'"([^"]+)"\s*$', line) or re.search(r"(\S+)\s*$", line)
+                if m:
+                    return m.group(1)
+    except Exception:
+        pass
+    return acc["folder"]
+
+
 def scan(account_id: int, subjects: list[str], since: str | None = None, before: str | None = None,
          sender: str = "", limit: int = 500) -> dict:
     """Cherche les e-mails dont le sujet contient l'un des termes. Ne modifie rien, renvoie un aperçu."""
@@ -246,9 +265,10 @@ def scan(account_id: int, subjects: list[str], since: str | None = None, before:
     try:
         imap = imaplib.IMAP4_SSL(acc["host"], acc["port"], timeout=60)
         imap.login(acc["username"], crypto.decrypt(acc["password_enc"]))
-        typ, _ = imap.select(f'"{acc["folder"]}"', readonly=True)
+        folder = _scan_folder(imap, acc)
+        typ, _ = imap.select(f'"{folder}"', readonly=True)
         if typ != "OK":
-            raise RuntimeError(f"Dossier introuvable : {acc['folder']}")
+            raise RuntimeError(f"Dossier introuvable : {folder}")
         found: set[int] = set()
         for term in subjects:
             found |= _search_term(imap, "SUBJECT", term)
@@ -292,7 +312,7 @@ def import_uids(account_id: int, uids: list[int], category: str = "Billetterie")
         try:
             imap = imaplib.IMAP4_SSL(acc["host"], acc["port"], timeout=60)
             imap.login(acc["username"], crypto.decrypt(acc["password_enc"]))
-            imap.select(f'"{acc["folder"]}"', readonly=True)
+            imap.select(f'"{_scan_folder(imap, acc)}"', readonly=True)
             for uid in uids:
                 typ, msg_data = imap.uid("FETCH", str(uid), "(BODY.PEEK[])")
                 raw = next((p[1] for p in msg_data if isinstance(p, tuple)), None)
@@ -341,7 +361,7 @@ def reextract(expense_ids: list[int]) -> dict:
             try:
                 imap = imaplib.IMAP4_SSL(acc["host"], acc["port"], timeout=60)
                 imap.login(acc["username"], crypto.decrypt(acc["password_enc"]))
-                imap.select(f'"{acc["folder"]}"', readonly=True)
+                imap.select(f'"{_scan_folder(imap, acc)}"', readonly=True)
             except Exception as e:
                 stats["error"] = str(e)
                 continue

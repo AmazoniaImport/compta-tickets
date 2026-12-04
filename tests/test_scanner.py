@@ -109,3 +109,13 @@ def test_reextract_seats(monkeypatch):
     seats = json.loads(r["seats"])
     assert [s["place"] for s in seats] == ["12", "13"] and seats[0]["bloc"] == "214" and seats[0]["rang"] == "8"
     assert r["quantity"] == 2 and r["amount_ttc"] == 190.0
+
+
+def test_gmail_tous_les_messages():
+    from app import imap_sync
+
+    class I:
+        def list(self):
+            return "OK", [b'(\\HasNoChildren) "/" "INBOX"', b'(\\All \\HasNoChildren) "/" "[Gmail]/Tous les messages"']
+    assert imap_sync._scan_folder(I(), {"host": "imap.gmail.com", "folder": "INBOX"}) == "[Gmail]/Tous les messages"
+    assert imap_sync._scan_folder(I(), {"host": "imap.fastmail.com", "folder": "INBOX"}) == "INBOX"
