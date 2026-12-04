@@ -87,6 +87,13 @@ def test_web(monkeypatch):
                     "vat": "18,18", "vat_rate": "10", "category": "Billetterie", "event_name": "Angèle - Accor Arena",
                     "event_date": "2027-03-14", "quantity": "2", "resale_price": "320", "resale_fees": "20", "sold_at": "2026-12-01"})
         assert r.status_code == 200
+        r = cl.post(f"/depense/{tid}", data={"date": "2026-11-20", "vendor": "Ticketmaster", "amount_ttc": "200", "category": "Billetterie",
+                    "amount_ht": "181,82", "vat": "18,18", "vat_rate": "10", "event_date": "2027-03-14", "quantity": "2",
+                    "resale_price": "320", "resale_fees": "20", "sold_at": "2026-12-01", "event_name": "Angèle - Accor Arena",
+                    "seat_categorie": ["Cat 1", "Cat 1"], "seat_bloc": ["K", "K"], "seat_rang": ["12", "12"],
+                    "seat_place": ["45", "46"], "seat_porte": ["D", ""]})
+        assert "Place 46" in cl.get("/billets?vue=vendus").text
+        assert "Bloc K" in cl.get("/export.csv").text
         for url in ["/", "/?periode=mois", "/?periode=trimestre", "/?periode=annee", "/?periode=tout", "/depenses",
                     "/depenses?status=a_valider&q=Paul", f"/depense/{eid}", f"/depense/{tid}", "/billets", "/billets?vue=vendus",
                     "/billets?vue=invendus", "/billets?vue=passes", "/compta", "/compta?annee=2026&par=mois", "/reglages",

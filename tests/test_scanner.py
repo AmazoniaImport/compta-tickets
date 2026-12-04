@@ -47,6 +47,7 @@ class FakeIMAP:
                 if key == "SUBJECT" and val.lower() in str(make_header(decode_header(h["Subject"]))).lower(): out.append(u)
                 elif key == "FROM" and val.lower() in h["From"].lower(): out.append(u)
                 elif key in ("SINCE", "BEFORE"): out.append(u)
+                elif key == "HEADER" and args[2].strip('"') == h["Message-ID"]: out.append(u)
             return "OK", [" ".join(map(str, out)).encode()]
         u = int(args[0])
         if "HEADER.FIELDS" in args[1]:
@@ -87,3 +88,24 @@ def test_subject_rules_in_auto_sync(monkeypatch):
         n3 = imap_sync.process_message(c, 1, imap_sync.parse_message(MAILS[3]))
     assert n == 1 and n3 == 0
     db.set_setting("subject_rules", "")
+
+
+def test_reextract_seats(monkeypatch):
+    monkeypatch.setattr(imap_sync.imaplib, "IMAP4_SSL", FakeIMAP)
+    db.init()
+    MAILS[5] = _mail(5, "Vos billets Coldplay", "Ticketmaster <n@ticketmaster.fr>",
+                     "Coldplay - Stade de France\nCatégorie : Catégorie 2\nBloc : 214\nRang : 8\nPlaces : 12 à 13\nTotal TTC 190,00 €")
+    with db.get() as c:
+        c.execute("INSERT INTO accounts (label,host,username,password_enc) VALUES ('r','h','u',?)", (crypto.encrypt("p"),))
+        aid = c.execute("SELECT last_insert_rowid()").fetchone()[0]
+        c.execute("INSERT INTO expenses (account_id,message_id,category,amount_ttc,status,attachment) VALUES (?,?,?,?,?,?)",
+                  (aid, "<s5@x>", "Billetterie", 190.0, "valide", ""))
+        eid = c.execute("SELECT last_insert_rowid()").fetchone()[0]
+    st = imap_sync.reextract([eid])
+    assert st["relus"] == 1 and st["maj"] == 1, st
+    import json
+    with db.get() as c:
+        r = c.execute("SELECT * FROM expenses WHERE id=?", (eid,)).fetchone()
+    seats = json.loads(r["seats"])
+    assert [s["place"] for s in seats] == ["12", "13"] and seats[0]["bloc"] == "214" and seats[0]["rang"] == "8"
+    assert r["quantity"] == 2 and r["amount_ttc"] == 190.0

@@ -17,7 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import compta, config, crypto, db, extract, imap_sync
+from . import compta, config, crypto, db, extract, imap_sync, seats as seats_mod
 
 BASE = Path(__file__).parent
 PRESETS = {
@@ -62,6 +62,8 @@ templates.env.filters["eur"] = fmt_eur
 templates.env.filters["eur0"] = lambda v: fmt_eur(v, 0)
 templates.env.filters["fdate"] = fmt_date
 templates.env.globals["STATUS_LABELS"] = STATUS_LABELS
+templates.env.filters["seats"] = seats_mod.loads
+templates.env.filters["seat_label"] = seats_mod.label
 
 OPEN_PATHS = {"/login", "/health", "/manifest.webmanifest", "/sw.js", "/offline"}
 
@@ -253,13 +255,36 @@ def _num(v: str):
     return extract.parse_amount(v) if v else None
 
 
+def _seats_from_form(form) -> str | None:
+    cols = {k: form.getlist(f"seat_{k}") for k in seats_mod.FIELDS}
+    n = max((len(v) for v in cols.values()), default=0)
+    out = []
+    for i in range(n):
+        seat = {k: (cols[k][i].strip() if i < len(cols[k]) and cols[k][i].strip() else None) for k in seats_mod.FIELDS}
+        if any(seat.values()):
+            out.append(seat)
+    return json.dumps(out, ensure_ascii=False) if out else None
+
+
 @app.post("/depense/{eid}")
-def expense_save(eid: int, date_: str = Form("", alias="date"), vendor: str = Form(""), amount_ttc: str = Form(""),
-                 amount_ht: str = Form(""), vat: str = Form(""), vat_rate: str = Form(""), category: str = Form("Autre"),
-                 invoice_number: str = Form(""), payment_method: str = Form(""), notes: str = Form(""),
-                 event_name: str = Form(""), event_date: str = Form(""), quantity: str = Form(""),
-                 resale_price: str = Form(""), resale_fees: str = Form(""), resale_platform: str = Form(""),
-                 sold_at: str = Form(""), status: str = Form("valide"), next: str = Form("")):
+async def expense_save_route(request: Request, eid: int):
+    form = await request.form()
+    resp = expense_save(eid, **{k: form.get(k, "") for k in (
+        "vendor", "amount_ttc", "amount_ht", "vat", "vat_rate", "invoice_number", "payment_method", "notes",
+        "event_name", "event_date", "quantity", "resale_price", "resale_fees", "resale_platform", "sold_at", "next")},
+        date_=form.get("date", ""), category=form.get("category", "Autre"), status=form.get("status", "valide"))
+    if "seat_place" in form or "seat_categorie" in form:
+        with db.get() as c:
+            c.execute("UPDATE expenses SET seats=? WHERE id=?", (_seats_from_form(form), eid))
+    return resp
+
+
+def expense_save(eid: int, date_: str = "", vendor: str = "", amount_ttc: str = "",
+                 amount_ht: str = "", vat: str = "", vat_rate: str = "", category: str = "Autre",
+                 invoice_number: str = "", payment_method: str = "", notes: str = "",
+                 event_name: str = "", event_date: str = "", quantity: str = "",
+                 resale_price: str = "", resale_fees: str = "", resale_platform: str = "",
+                 sold_at: str = "", status: str = "valide", next: str = ""):
     with db.get() as c:
         c.execute("""UPDATE expenses SET date=?, vendor=?, amount_ttc=?, amount_ht=?, vat=?, vat_rate=?, category=?,
                      invoice_number=?, payment_method=?, notes=?, event_name=?, event_date=?, quantity=?,
@@ -274,6 +299,24 @@ def expense_save(eid: int, date_: str = Form("", alias="date"), vendor: str = Fo
     if next == "suivante" and nxt:
         return RedirectResponse(f"/depense/{nxt[0]}", status_code=303)
     return RedirectResponse(next if next.startswith("/") else "/depenses", status_code=303)
+
+
+@app.post("/depense/{eid}/relire")
+def expense_reread(eid: int):
+    imap_sync.reextract([eid])
+    return RedirectResponse(f"/depense/{eid}", status_code=303)
+
+
+@app.post("/billets/relire")
+def tickets_reread(tous: str = Form("")):
+    with db.get() as c:
+        ids = [r[0] for r in c.execute(
+            "SELECT id FROM expenses WHERE status!='ignore' AND category='Billetterie' AND account_id IS NOT NULL"
+            + ("" if tous else " AND (seats IS NULL OR seats='[]')"))]
+    if ids:
+        db.set_setting("last_reextract", f"Relecture de {len(ids)} billet(s) en cours…")
+        _background(imap_sync.reextract, ids)
+    return RedirectResponse("/billets", status_code=303)
 
 
 @app.post("/depense/{eid}/ignorer")
@@ -313,12 +356,12 @@ async def new_expense_post(file: UploadFile | None = File(None), texte: str = Fo
     d = extract.extract(text, "", "", date.today().isoformat(), fdata, ftype)
     with db.get() as c:
         cur = c.execute("""INSERT INTO expenses (account_id, message_id, date, vendor, amount_ttc, amount_ht, vat, vat_rate,
-                           category, invoice_number, payment_method, event_name, event_date, quantity, attachment, extraction)
-                           VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                           category, invoice_number, payment_method, event_name, event_date, quantity, seats, attachment, extraction)
+                           VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                         (secrets.token_hex(8), d.get("date"), d.get("vendor") or "", d.get("amount_ttc"), d.get("amount_ht"),
                          d.get("vat"), d.get("vat_rate"), d.get("category"), d.get("invoice_number"),
                          d.get("payment_method"), d.get("event_name"), d.get("event_date"), d.get("quantity"),
-                         att, d.get("engine")))
+                         json.dumps(d["seats"], ensure_ascii=False) if d.get("seats") else None, att, d.get("engine")))
         eid = cur.lastrowid
     return RedirectResponse(f"/depense/{eid}", status_code=303)
 
@@ -355,12 +398,13 @@ def export_csv(month: str | None = None, status: str | None = None, category: st
         if r["status"] == "ignore" and status != "ignore":
             continue
         out.append([r["date"], r["vendor"], r["category"], compta.PCG.get(r["category"] or "Autre", compta.PCG["Autre"])[0],
-                    r["event_name"], r["event_date"], r["quantity"], r["invoice_number"], _fr(r["amount_ht"]), _fr(r["vat"]),
+                    r["event_name"], r["event_date"], r["quantity"],
+                    " / ".join(seats_mod.label(x) for x in seats_mod.loads(r["seats"])), r["invoice_number"], _fr(r["amount_ht"]), _fr(r["vat"]),
                     r["vat_rate"] or "", _fr(r["amount_ttc"]), _fr(r["resale_price"]), _fr(r["resale_fees"]),
                     _fr(compta.margin(r)), r["sold_at"], r["payment_method"], r["email_to"],
                     STATUS_LABELS.get(r["status"]), r["notes"], r["attachment"]])
     return _csv_response(["Date", "Fournisseur", "Catégorie", "Compte", "Événement", "Date événement", "Nb billets",
-                          "N° pièce", "HT", "TVA", "Taux TVA", "TTC", "Prix revente", "Frais revente", "Marge",
+                          "Places", "N° pièce", "HT", "TVA", "Taux TVA", "TTC", "Prix revente", "Frais revente", "Marge",
                           "Vendu le", "Paiement", "Compte destinataire", "Statut", "Notes", "Pièce jointe"],
                          out, f"depenses_{month or 'toutes'}.csv")
 
@@ -435,8 +479,9 @@ def tickets(request: Request, vue: str = "a_venir"):
                          COALESCE(SUM(CASE WHEN resale_price IS NOT NULL THEN amount_ttc END),0) cout_vendus
                          FROM expenses WHERE status!='ignore' AND category='Billetterie'""").fetchone()
     roi = (s["marge"] / s["cout_vendus"] * 100) if s["cout_vendus"] else None
-    return render(request, "tickets.html", dict(rows=rows, s=s, roi=roi, vue=vue, today=today,
-                                                margin=compta.margin))
+    return render(request, "tickets.html", dict(rows=rows, s=s, roi=roi, vue=vue, today=today, margin=compta.margin,
+                                                last_reextract=db.get_setting("last_reextract"),
+                                                syncing=_sync_lock.locked()))
 
 
 # ---------- Compta ----------

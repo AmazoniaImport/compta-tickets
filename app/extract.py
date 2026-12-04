@@ -10,7 +10,7 @@ import unicodedata
 from datetime import date, datetime
 from typing import Optional
 
-from . import config
+from . import config, seats as seats_mod
 
 PURCHASE_KEYWORDS = [
     "facture", "invoice", "reçu", "recu", "receipt", "ticket", "votre commande",
@@ -190,7 +190,7 @@ def extract_rules(text: str, subject: str = "", sender: str = "", email_date: Op
             break
     vendor = vendor_from_sender(sender)
     qty = None
-    mq = re.search(r"\b(\d{1,2})\s*(?:x\s*)?(?:billets?|places?|e-?tickets?|tickets?)\b", full, re.I) or \
+    mq = re.search(r"\b(\d{1,2})[ \t]*(?:x[ \t]*)?(?:billets?|places?|e-?tickets?|tickets?)\b", full, re.I) or \
         re.search(r"(?:quantit[ée]|qt[ée]|nombre de billets)\s*:?\s*(\d{1,2})\b", full, re.I)
     if mq:
         qty = int(mq.group(1))
@@ -206,7 +206,11 @@ def extract_rules(text: str, subject: str = "", sender: str = "", email_date: Op
     purchase_date = find_date(full.replace(md.group(0), " ") if md else full)
     if not purchase_date or (email_date and purchase_date > email_date):
         purchase_date = email_date or purchase_date
+    seat_list = seats_mod.extract_seats(full)
+    if seat_list and all(x.get("place") and x["place"][0].isdigit() for x in seat_list):
+        qty = len(seat_list)
     return {
+        "seats": seat_list,
         "event_name": event,
         "event_date": event_date,
         "quantity": qty,
@@ -241,9 +245,25 @@ CLAUDE_SCHEMA = {
         "event_name": {"type": ["string", "null"], "description": "Pour des billets : artiste / nom du concert ou spectacle, et lieu"},
         "event_date": {"type": ["string", "null"], "description": "Pour des billets : date de l'événement AAAA-MM-JJ (différente de la date d'achat)"},
         "quantity": {"type": ["integer", "null"], "description": "Nombre de billets ou d'articles"},
+        "seats": {
+            "type": "array",
+            "description": "Une entrée par billet/place. Vide si ce n'est pas de la billetterie. Pour une fosse ou un placement libre, place = 'Placement libre'.",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "categorie": {"type": ["string", "null"], "description": "Catégorie / zone tarifaire (ex. Catégorie 1, Carré Or, Fosse)"},
+                    "bloc": {"type": ["string", "null"], "description": "Bloc, section ou tribune"},
+                    "rang": {"type": ["string", "null"]},
+                    "place": {"type": ["string", "null"], "description": "Numéro de siège"},
+                    "porte": {"type": ["string", "null"], "description": "Porte, entrée ou accès"},
+                },
+                "required": ["categorie", "bloc", "rang", "place", "porte"],
+                "additionalProperties": False,
+            },
+        },
     },
     "required": ["is_purchase", "date", "vendor", "amount_ttc", "amount_ht", "vat", "vat_rate",
-                 "currency", "category", "invoice_number", "payment_method", "event_name", "event_date", "quantity"],
+                 "currency", "category", "invoice_number", "payment_method", "event_name", "event_date", "quantity", "seats"],
     "additionalProperties": False,
 }
 
@@ -256,7 +276,8 @@ def extract_claude(text: str, subject: str, sender: str, email_date: Optional[st
     client = anthropic.Anthropic()
     prompt = (
         "Voici un e-mail reçu par un professionnel français qui achète notamment des billets de concert. "
-        "Extrais les données comptables de l'achat (et, s'il s'agit de billets, l'événement, sa date et le nombre de billets). "
+        "Extrais les données comptables de l'achat et, s'il s'agit de billets, l'événement, sa date, le nombre de billets "
+        "et le détail de chaque place (catégorie, bloc/section, rang, siège, porte). "
         "Montants en nombre décimal (point), sans symbole. Si une donnée est absente, mets null. "
         f"Date de réception de l'e-mail : {email_date or 'inconnue'}.\n\n"
         f"Expéditeur : {sender}\nObjet : {subject}\n\n---\n{text[:30000]}"
@@ -305,6 +326,6 @@ def extract(text: str, subject: str = "", sender: str = "", email_date: Optional
         ai = extract_claude(text, subject, sender, email_date, file_data, file_type)
         if ai:
             for k, v in ai.items():
-                if v not in (None, ""):
+                if v not in (None, "", []):
                     result[k] = v
     return result

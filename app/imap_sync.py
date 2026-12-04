@@ -3,6 +3,7 @@ import email
 import hashlib
 import imaplib
 import io
+import json
 import re
 from datetime import datetime, timedelta
 from email.header import decode_header, make_header
@@ -138,12 +139,13 @@ def process_message(conn, account_id: int, m: dict, force_category: str | None =
         cur = conn.execute(
             """INSERT OR IGNORE INTO expenses
                (account_id, message_id, email_subject, email_from, email_to, date, vendor, amount_ttc, amount_ht,
-                vat, vat_rate, currency, category, invoice_number, payment_method, event_name, event_date, quantity, attachment, extraction)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                vat, vat_rate, currency, category, invoice_number, payment_method, event_name, event_date, quantity, seats, attachment, extraction)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (account_id, m["message_id"], m["subject"], m["from"], m["to"][:200], data.get("date"), data.get("vendor"),
              data.get("amount_ttc"), data.get("amount_ht"), data.get("vat"), data.get("vat_rate"),
              data.get("currency") or "EUR", data.get("category"), data.get("invoice_number"),
              data.get("payment_method"), data.get("event_name"), data.get("event_date"), data.get("quantity"),
+             json.dumps(data.get("seats") or [], ensure_ascii=False) if data.get("seats") else None,
              att or "", data.get("engine")),
         )
         created += cur.rowcount
@@ -295,5 +297,74 @@ def import_uids(account_id: int, uids: list[int], category: str = "Billetterie")
         except Exception as e:
             stats["error"] = str(e)
     db.set_setting("last_import", f"{stats['depenses']} billet(s) importé(s) sur {stats['lus']} e-mail(s)"
+                   + (f" — erreur : {stats['error']}" if stats.get("error") else ""))
+    return stats
+
+
+# ---------- Relecture d'une dépense déjà importée ----------
+
+def _fetch_by_message_id(imap, message_id: str):
+    mid = message_id.strip()
+    try:
+        typ, data = imap.uid("SEARCH", None, "HEADER", "Message-ID", '"' + mid.replace('"', "") + '"')
+    except imaplib.IMAP4.error:
+        return None
+    uids = (data[0] or b"").split() if typ == "OK" and data else []
+    if not uids:
+        return None
+    typ, msg_data = imap.uid("FETCH", uids[-1].decode(), "(BODY.PEEK[])")
+    return next((p[1] for p in msg_data if isinstance(p, tuple)), None)
+
+
+def reextract(expense_ids: list[int]) -> dict:
+    """Relit les e-mails d'origine et complète les dépenses : places, événement, montants manquants.
+    Les champs déjà remplis à la main ne sont pas écrasés (sauf les places, recalculées si trouvées)."""
+    stats = {"relus": 0, "maj": 0, "introuvables": 0}
+    with db.get() as conn:
+        rows = conn.execute(f"SELECT * FROM expenses WHERE id IN ({','.join('?' * len(expense_ids))}) AND account_id IS NOT NULL",
+                            expense_ids).fetchall() if expense_ids else []
+        by_acc: dict[int, list] = {}
+        for r in rows:
+            by_acc.setdefault(r["account_id"], []).append(r)
+        for aid, items in by_acc.items():
+            acc = conn.execute("SELECT * FROM accounts WHERE id=?", (aid,)).fetchone()
+            if not acc:
+                stats["introuvables"] += len(items)
+                continue
+            try:
+                imap = imaplib.IMAP4_SSL(acc["host"], acc["port"], timeout=60)
+                imap.login(acc["username"], crypto.decrypt(acc["password_enc"]))
+                imap.select(f'"{acc["folder"]}"', readonly=True)
+            except Exception as e:
+                stats["error"] = str(e)
+                continue
+            for r in items:
+                raw = _fetch_by_message_id(imap, r["message_id"])
+                if not raw:
+                    stats["introuvables"] += 1
+                    continue
+                stats["relus"] += 1
+                m = parse_message(raw)
+                pdf_texts = [pdf_to_text(a["data"]) for a in m["attachments"]
+                             if a["type"] == "application/pdf" or a["name"].lower().endswith(".pdf")]
+                text = m["body"] + "\n\n" + "\n\n".join(pdf_texts)
+                pdf = next((a for a in m["attachments"] if a["type"] == "application/pdf"), None)
+                d = extract.extract(text, m["subject"], m["from"], m["date"],
+                                    pdf["data"] if pdf and not "".join(pdf_texts).strip() else None,
+                                    "application/pdf" if pdf else None)
+                upd = {}
+                if d.get("seats"):
+                    upd["seats"] = json.dumps(d["seats"], ensure_ascii=False)
+                for k in ("event_name", "event_date", "quantity", "amount_ttc", "amount_ht", "vat", "vat_rate",
+                          "invoice_number", "payment_method"):
+                    if r[k] in (None, "") and d.get(k) not in (None, ""):
+                        upd[k] = d[k]
+                if upd:
+                    conn.execute(f"UPDATE expenses SET {', '.join(k + '=?' for k in upd)} WHERE id=?", (*upd.values(), r["id"]))
+                    stats["maj"] += 1
+                conn.commit()
+            imap.logout()
+    db.set_setting("last_reextract", f"{stats['maj']} billet(s) complété(s) sur {stats['relus']} relu(s)"
+                   + (f", {stats['introuvables']} e-mail(s) introuvable(s)" if stats["introuvables"] else "")
                    + (f" — erreur : {stats['error']}" if stats.get("error") else ""))
     return stats

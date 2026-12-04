@@ -1,6 +1,9 @@
 {% extends "base.html" %}{% block body %}
 <div class="head"><div><h1>Billets</h1><div class="sub">Achats de billetterie, stock et reventes</div></div>
-  <a class="btn" href="/scanner">{{ icon('search') }}Scanner ma boîte</a></div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <form method="post" action="/billets/relire"><button class="btn sec" title="Relit les e-mails des billets sans places pour les extraire">{{ icon('sync') }}Extraire les places manquantes</button></form>
+    <a class="btn" href="/scanner">{{ icon('search') }}Scanner ma boîte</a></div></div>
+{% if last_reextract %}<div class="alert {{ 'warn' if 'cours' in last_reextract else ('err' if 'erreur' in last_reextract else 'ok') }}">{{ icon('check') }}<div>{{ last_reextract }}</div></div>{% endif %}
 <div class="grid g-kpi">
   <div class="card kpi"><div class="label">Commandes</div><div class="value">{{ s.n }}</div><div class="foot">{{ s.billets }} billet{{ 's' if s.billets != 1 }} · {{ s.cout|eur0 }}</div></div>
   <div class="card kpi"><div class="label">Revendus</div><div class="value">{{ s.vendus or 0 }}</div><div class="foot">{{ s.ventes|eur0 }} de ventes</div></div>
@@ -14,7 +17,9 @@
   {% if rows %}<div class="table-wrap"><table>
     <thead><tr><th>Événement</th><th>Date</th><th class="n">Billets</th><th class="n">Coût</th><th class="n hide-m">Revente</th><th class="n">Marge</th><th class="hide-m">Compte</th></tr></thead>
     <tbody>{% for r in rows %}{% set m = margin(r) %}<tr>
-      <td><a href="/depense/{{ r.id }}" class="cell-main" style="color:inherit">{{ r.event_name or r.email_subject or '?' }}</a><div class="cell-sub">{{ r.vendor }} · acheté le {{ r.date|fdate }}</div></td>
+      <td><a href="/depense/{{ r.id }}" class="cell-main" style="color:inherit">{{ r.event_name or r.email_subject or '?' }}</a><div class="cell-sub">{{ r.vendor }} · acheté le {{ r.date|fdate }}</div>
+        {% set sl = r.seats|seats %}{% if sl %}<div class="seat-chips">{% for st in sl[:6] %}<span class="seat">{{ st|seat_label }}</span>{% endfor %}{% if sl|length > 6 %}<span class="seat">+{{ sl|length - 6 }}</span>{% endif %}</div>
+        {% else %}<div class="cell-sub" style="color:var(--warn)">Places non trouvées</div>{% endif %}</td>
       <td style="white-space:nowrap">{% if r.event_date %}{{ r.event_date|fdate }}{% if r.event_date < today and r.resale_price is none %} <span class="pill bad">passé</span>{% endif %}{% else %}<span class="muted">?</span>{% endif %}</td>
       <td class="n">{{ r.quantity or '' }}</td><td class="n">{{ r.amount_ttc|eur }}</td>
       <td class="n hide-m">{% if r.resale_price is not none %}{{ r.resale_price|eur }}{% if r.resale_platform %}<div class="cell-sub">{{ r.resale_platform }}</div>{% endif %}{% else %}<a href="/depense/{{ r.id }}" class="small">Saisir</a>{% endif %}</td>
@@ -22,4 +27,5 @@
       <td class="hide-m cell-sub">{{ r.email_to or '' }}</td></tr>{% endfor %}</tbody></table></div>
   {% else %}<div class="empty">{{ icon('ticket') }}<div>Aucun billet dans cette vue.</div></div>{% endif %}
 </div>
+{% if syncing %}<script>setTimeout(()=>location.reload(),3000)</script>{% endif %}
 {% endblock %}

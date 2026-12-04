@@ -1,5 +1,5 @@
 // Service worker : app installable + page hors ligne. Les données restent toujours fraîches (réseau d'abord).
-const CACHE = "compta-v4";
+const CACHE = "compta-v5";
 const ASSETS = ["/static/app.css", "/static/app.js", "/static/icons/icon-192.png", "/offline"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => {
