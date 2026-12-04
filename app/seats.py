@@ -44,7 +44,7 @@ def _expand_places(v: str) -> list[str]:
 
 
 def extract_seats(text: str) -> list[dict]:
-    text = text or ""
+    text = (text or "").replace("\r\n", "\n").replace("\r", "\n")
     matches = list(LABEL_RE.finditer(text))
     found = []  # (pos, field, value)
     for i, m in enumerate(matches):

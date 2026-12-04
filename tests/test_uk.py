@@ -59,3 +59,9 @@ def test_conversion_eur(monkeypatch):
     r = extract.extract(BODY, SUBJECT, "Ticketmaster UK <customer_support@email.ticketmaster.co.uk>", "2026-11-20")
     assert r["currency"] == "GBP" and r["amount_orig"] == 407.85
     assert r["amount_ttc"] == round(407.85 * 1.15, 2) and r["fx_rate"] == 1.15
+
+
+def test_crlf():
+    r = extract.extract_rules(BODY.replace("\n", "\r\n"), SUBJECT, "Ticketmaster UK <customer_support@email.ticketmaster.co.uk>", "2026-11-20")
+    assert all("\r" not in (s["categorie"] or "") for s in r["seats"])
+    assert "\r" not in (r["event_name"] or "")
