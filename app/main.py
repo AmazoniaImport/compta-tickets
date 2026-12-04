@@ -439,7 +439,7 @@ def export_csv(month: str | None = None, status: str | None = None, category: st
 # ---------- Scanner ----------
 
 DEFAULT_SUBJECTS = ["Confirmation de commande", "Vos billets", "Votre commande", "Your tickets",
-                    "Order confirmation", "E-ticket", "Ticketmaster", "Billet", "ticket confirmation",
+                    "Order confirmation", "E-ticket", "Billet", "ticket confirmation",
                     "You're in", "Booking confirmation", "Confirmation de réservation", "Your order"]
 
 

@@ -17,9 +17,10 @@ MAX_PER_SYNC = 300
 
 def _dh(value) -> str:
     try:
-        return str(make_header(decode_header(value or "")))
+        out = str(make_header(decode_header(value or "")))
     except Exception:
-        return value or ""
+        out = value or ""
+    return re.sub(r"\s+", " ", out).strip()
 
 
 def html_to_text(html: str) -> str:
@@ -236,6 +237,16 @@ def _search_term(imap, key: str, value: str) -> set[int]:
     return {int(u) for u in data[0].split()}
 
 
+NOISE = re.compile(r"welcome to|bienvenue|calendrier de l|newsletter|password|mot de passe|r[ée]servez|"
+                   r"est en route|en pr[ée]paration|vous attend|a [ée]t[ée] r[ée]cup[ée]r[ée]e|exp[ée]di[ée]e|livraison|"
+                   r"mis(es)? en vente|offre|promo|-\d+ ?%|newsletter|verify|v[ée]rifi", re.I)
+
+
+def is_noise(subject: str) -> bool:
+    """Sujets qui ne sont jamais des achats de billets (pubs, comptes, suivi de colis)."""
+    return bool(NOISE.search(subject or ""))
+
+
 def _scan_folder(imap, acc) -> str:
     """Gmail : on cherche dans « Tous les messages » pour trouver aussi les mails archivés ou rangés
     sous un libellé (Billetterie, Tickets…). Les autres boîtes gardent leur dossier."""
@@ -296,6 +307,9 @@ def scan(account_id: int, subjects: list[str], since: str | None = None, before:
             except Exception:
                 d = None
             mid = h.get("Message-ID") or ""
+            if is_noise(_dh(h.get("Subject"))):
+                total -= 1
+                continue
             items.append({"uid": uid, "subject": _dh(h.get("Subject")), "from": _dh(h.get("From")),
                           "to": _addr_only(_dh(h.get("To"))), "date": d, "already": mid in known})
         imap.logout()
