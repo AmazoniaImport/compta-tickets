@@ -1,0 +1,17 @@
+{% extends "base.html" %}{% block body %}
+<div class="head">
+  <div><a href="/billets" class="small">← Billets</a> · <a href="/depense/{{ e.id }}" class="small">Modifier ce billet</a>
+    <h1>{{ (view.subject if view else e.email_subject) or 'E-mail' }}</h1>
+    {% if view %}<div class="sub">De {{ view.from }} · à {{ view.to|addr }} · {{ view.date }}{% if master(e.account_id) %} · boîte {{ master(e.account_id) }}{% endif %}</div>{% endif %}</div>
+</div>
+{% if error %}<div class="card"><p>{{ icon('alert') }} {{ error }}</p></div>
+{% else %}
+{% if view.attachments %}<div class="card" style="margin-bottom:12px"><b>Pièces jointes</b>
+  <div class="seat-chips">{% for a in view.attachments %}<a class="seat" href="/depense/{{ e.id }}/mail/piece/{{ loop.index0 }}" target="_blank">{{ icon('clip') }} {{ a.name }} <span class="muted small">{{ (a.size / 1024)|round|int }} Ko</span></a>{% endfor %}</div></div>{% endif %}
+<div class="card" style="padding:0;overflow:hidden">
+  <iframe sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" srcdoc="{{ srcdoc }}"
+          style="width:100%;height:75vh;border:0;background:#fff"></iframe>
+</div>
+<p class="muted small">L'e-mail est lu dans ta boîte sans être marqué comme lu, et sans exécuter de script.</p>
+{% endif %}
+{% endblock %}

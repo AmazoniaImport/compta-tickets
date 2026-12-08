@@ -119,3 +119,50 @@ def test_web(monkeypatch):
         cl.get("/logout")
         assert cl.post("/login", data={"password": "test"}).status_code == 401
         assert cl.post("/login", data={"password": "nouveau-mdp-123"}).status_code == 200
+
+
+class FakeIMAPById(FakeIMAP):
+    def uid(self, cmd, *args):
+        if cmd == "SEARCH":
+            if "Message-ID" in args:
+                mid = args[-1].strip('"')
+                hits = [u for u, raw in self.mails.items() if mid.encode() in raw]
+                return "OK", [b" ".join(str(u).encode() for u in hits)]
+            return "OK", [b" ".join(str(u).encode() for u in self.mails)]
+        return "OK", [(b"x", self.mails[int(args[0])]), b")"]
+    def list(self):
+        return "OK", [b'(\\HasNoChildren) "/" "INBOX"']
+
+
+def test_mail_et_suppression(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import app
+    FakeIMAPById.mails = _mails()
+    monkeypatch.setattr(imap_sync.imaplib, "IMAP4_SSL", FakeIMAPById)
+    db.init()
+    with db.get() as c:
+        c.execute("INSERT INTO accounts (label,host,username,password_enc) VALUES ('m','h','u',?)", (crypto.encrypt("secret"),))
+        aid = c.execute("SELECT last_insert_rowid()").fetchone()[0]
+    assert imap_sync.sync_account(aid)["depenses"] == 2
+    with db.get() as c:
+        ldlc = c.execute("SELECT id FROM expenses WHERE account_id=? AND vendor='LDLC'", (aid,)).fetchone()[0]
+        tm = c.execute("SELECT id FROM expenses WHERE account_id=? AND vendor='Ticketmaster'", (aid,)).fetchone()[0]
+    with TestClient(app) as cl:
+        for pw in ("test", "nouveau-mdp-123"):
+            if cl.post("/login", data={"password": pw}).status_code == 200:
+                break
+        r = cl.get(f"/depense/{tm}/mail")
+        assert r.status_code == 200 and "Confirmation de commande" in r.text and "srcdoc=" in r.text and "TM-55AB" in r.text
+        assert "<script" not in r.text.split("srcdoc=")[1].split("></iframe>")[0]
+        r = cl.get(f"/depense/{ldlc}/mail")
+        assert "Facture_F998877.pdf" in r.text
+        p = cl.get(f"/depense/{ldlc}/mail/piece/0")
+        assert p.status_code == 200 and p.content[:4] == b"%PDF"
+        # supprimer = effacé de l'app, e-mail mémorisé pour ne pas être réimporté
+        cl.post("/depenses/valider", data={"ids": [str(tm)], "action": "ignore"})
+    with db.get() as c:
+        assert not c.execute("SELECT 1 FROM expenses WHERE id=?", (tm,)).fetchone()
+        assert db.is_deleted(c, aid, "<a3@x>")
+        c.execute("UPDATE accounts SET last_uid=0 WHERE id=?", (aid,))
+    assert imap_sync.sync_account(aid)["depenses"] == 0  # pas réimporté par la relève
+    assert imap_sync.import_uids(aid, [103], "Billetterie")["depenses"] == 1  # réimport volontaire possible

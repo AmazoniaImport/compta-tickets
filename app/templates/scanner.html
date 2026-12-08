@@ -39,11 +39,11 @@
       <thead><tr><th style="width:28px"><input type="checkbox" checked onclick="document.querySelectorAll('input[name=uids]:not(:disabled)').forEach(c=>c.checked=this.checked)" style="width:auto;min-height:auto"></th>
         <th>Date</th><th>Sujet</th><th class="hide-m">Expéditeur</th><th></th></tr></thead>
       <tbody>{% for it in result['items'] %}<tr class="{{ 'ignore' if it.already }}">
-        <td><input type="checkbox" name="uids" value="{{ it.uid }}" {{ 'disabled' if it.already else 'checked' }} style="width:auto;min-height:auto"></td>
+        <td><input type="checkbox" name="uids" value="{{ it.uid }}" {{ 'disabled' if it.already else ('' if it.deleted else 'checked') }} style="width:auto;min-height:auto"></td>
         <td style="white-space:nowrap">{{ it.date|fdate }}</td>
         <td><div class="cell-main">{{ it.subject }}</div><div class="cell-sub">{{ it.to }}</div></td>
         <td class="hide-m cell-sub">{{ it.from }}</td>
-        <td>{% if it.already %}<span class="pill good">déjà importé</span>{% endif %}</td></tr>{% endfor %}</tbody>
+        <td>{% if it.already %}<span class="pill good">déjà importé</span>{% elif it.deleted %}<span class="pill">supprimé</span>{% endif %}</td></tr>{% endfor %}</tbody>
     </table></div>
   </form>
   {% elif not result.error %}<div class="empty">{{ icon('inbox') }}<div>Aucun e-mail ne correspond. Essaie d'autres mots du sujet ou une période plus large.</div></div>{% endif %}

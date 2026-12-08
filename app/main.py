@@ -11,6 +11,8 @@ from datetime import date
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
+import re
+from html import escape as html_escape
 from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -26,7 +28,7 @@ PRESETS = {
     "mailcow": ("mailcow", "", 993),
     "autre": ("Autre", "", 993),
 }
-STATUS_LABELS = {"a_valider": "À valider", "valide": "Validé", "ignore": "Ignoré"}
+STATUS_LABELS = {"a_valider": "À valider", "valide": "Validé"}
 
 
 @asynccontextmanager
@@ -358,9 +360,38 @@ def tickets_reread(tous: str = Form("")):
 
 @app.post("/depense/{eid}/ignorer")
 def expense_ignore(eid: int):
-    with db.get() as c:
-        c.execute("UPDATE expenses SET status='ignore' WHERE id=?", (eid,))
+    db.delete_expenses([eid])
     return RedirectResponse("/depenses?status=a_valider", status_code=303)
+
+
+MAIL_CSP = "default-src 'none'; img-src https: data: cid:; style-src 'unsafe-inline'; font-src https: data:"
+
+
+@app.get("/depense/{eid}/mail", response_class=HTMLResponse)
+def expense_mail(request: Request, eid: int):
+    with db.get() as c:
+        e = c.execute("SELECT * FROM expenses WHERE id=?", (eid,)).fetchone()
+    if not e:
+        return RedirectResponse("/depenses", status_code=303)
+    raw, err = imap_sync.fetch_original(eid)
+    view = imap_sync.message_view(raw) if raw else None
+    srcdoc = None
+    if view:
+        body = view["html"] or ("<pre style='white-space:pre-wrap;font:14px system-ui'>" + html_escape(view["text"]) + "</pre>")
+        srcdoc = f'<meta http-equiv="Content-Security-Policy" content="{MAIL_CSP}"><base target="_blank">' + body
+    return render(request, "mail.html", {"nav": "tickets", "e": e, "view": view, "error": err, "srcdoc": srcdoc})
+
+
+@app.get("/depense/{eid}/mail/piece/{idx}")
+def expense_mail_attachment(eid: int, idx: int):
+    raw, err = imap_sync.fetch_original(eid)
+    att = imap_sync.attachment_by_index(raw, idx) if raw else None
+    if not att:
+        return Response("Pièce introuvable", status_code=404)
+    name, ctype, data = att
+    safe = re.sub(r'[^\w.\- ]', "_", name)
+    return Response(data, media_type=ctype if ctype in ("application/pdf", "image/png", "image/jpeg", "image/gif") else "application/octet-stream",
+                    headers={"Content-Disposition": f'inline; filename="{safe}"', "Content-Security-Policy": "sandbox"})
 
 
 @app.post("/depenses/valider")
@@ -368,7 +399,9 @@ async def expenses_bulk(request: Request):
     form = await request.form()
     ids = [int(i) for i in form.getlist("ids") if str(i).isdigit()]
     action = form.get("action")
-    if ids and action in ("valide", "ignore", "a_valider"):
+    if ids and action == "ignore":
+        db.delete_expenses(ids)
+    elif ids and action in ("valide", "a_valider"):
         with db.get() as c:
             c.executemany("UPDATE expenses SET status=? WHERE id=?", [(action, i) for i in ids])
     return RedirectResponse(form.get("back") or "/depenses", status_code=303)

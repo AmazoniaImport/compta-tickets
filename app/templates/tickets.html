@@ -17,7 +17,7 @@
   {% if rows %}<div class="table-wrap"><table>
     <thead><tr><th>Événement</th><th>Date</th><th class="n">Billets</th><th class="n">Coût</th><th class="n hide-m">Revente</th><th class="n">Marge</th><th class="hide-m">Compte</th></tr></thead>
     <tbody>{% for r in rows %}{% set m = margin(r) %}<tr>
-      <td><a href="/depense/{{ r.id }}" class="cell-main" style="color:inherit">{{ r.event_name|event or r.email_subject or '?' }}</a><div class="cell-sub">{{ r.vendor }} · acheté le {{ r.date|fdate }}</div>
+      <td><a href="{{ '/depense/%d/mail'|format(r.id) if r.message_id and r.account_id else '/depense/%d'|format(r.id) }}" class="cell-main" style="color:inherit" title="Ouvrir l'e-mail">{{ r.event_name|event or r.email_subject or '?' }}</a><div class="cell-sub">{{ r.vendor }} · acheté le {{ r.date|fdate }}{% if r.message_id and r.account_id %} · <a href="/depense/{{ r.id }}/mail">{{ icon('mail') }} e-mail</a>{% endif %} · <a href="/depense/{{ r.id }}">modifier</a></div>
         {% set sl = r.seats|seats %}{% if sl %}<div class="seat-chips">{% for st in sl[:6] %}<span class="seat">{{ st|seat_label }}</span>{% endfor %}{% if sl|length > 6 %}<span class="seat">+{{ sl|length - 6 }}</span>{% endif %}</div>
         {% else %}<div class="cell-sub" style="color:var(--warn)">Places non trouvées</div>{% endif %}</td>
       <td style="white-space:nowrap">{% if r.event_date %}{{ r.event_date|fdate }}{% if r.event_date < today and r.resale_price is none %} <span class="pill bad">passé</span>{% endif %}{% else %}<span class="muted">?</span>{% endif %}</td>

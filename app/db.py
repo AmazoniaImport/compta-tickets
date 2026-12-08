@@ -49,6 +49,13 @@ CREATE TABLE IF NOT EXISTS expenses (
     status TEXT NOT NULL DEFAULT 'a_valider',
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+CREATE TABLE IF NOT EXISTS deleted_messages (
+    account_id INTEGER,
+    message_id TEXT,
+    deleted_at TEXT DEFAULT (datetime('now')),
+    PRIMARY KEY (account_id, message_id)
+);
+
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -95,6 +102,41 @@ def init():
         for m in MIGRATIONS:
             if m.split("COLUMN ")[1].split()[0] not in cols:
                 c.execute(m)
+        # Les anciennes lignes « ignorées » sont effacées (le message reste noté pour ne pas être réimporté)
+        ids = [r[0] for r in c.execute("SELECT id FROM expenses WHERE status='ignore'")]
+    if ids:
+        delete_expenses(ids)
+
+
+def delete_expenses(ids) -> int:
+    """Efface des dépenses. L'e-mail d'origine est mémorisé pour que la relève ne le réimporte pas.
+    La pièce jointe est supprimée si plus aucune autre dépense ne l'utilise. Les e-mails ne sont jamais touchés."""
+    import os
+    ids = [int(i) for i in ids]
+    if not ids:
+        return 0
+    q = ",".join("?" * len(ids))
+    with get() as c:
+        rows = c.execute(f"SELECT id, account_id, message_id, attachment FROM expenses WHERE id IN ({q})", ids).fetchall()
+        for r in rows:
+            if r["account_id"] is not None and r["message_id"]:
+                c.execute("INSERT OR IGNORE INTO deleted_messages (account_id, message_id) VALUES (?,?)",
+                          (r["account_id"], r["message_id"]))
+        c.execute(f"DELETE FROM expenses WHERE id IN ({q})", ids)
+        for att in {r["attachment"] for r in rows if r["attachment"]}:
+            if not c.execute("SELECT 1 FROM expenses WHERE attachment=?", (att,)).fetchone():
+                path = os.path.join(config.ATTACH_DIR, att)
+                if os.path.isfile(path):
+                    try:
+                        os.remove(path)
+                    except OSError:
+                        pass
+    return len(rows)
+
+
+def is_deleted(conn, account_id, message_id) -> bool:
+    return bool(conn.execute("SELECT 1 FROM deleted_messages WHERE account_id=? AND message_id=?",
+                             (account_id, message_id)).fetchone())
 
 
 def get_setting(key: str, default=None):

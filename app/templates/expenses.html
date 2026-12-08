@@ -22,7 +22,7 @@
   <div data-bulk hidden style="display:flex;gap:8px;align-items:center;margin-bottom:12px;flex-wrap:wrap">
     <b><span data-count>0</span> sélectionnée(s)</b>
     <button class="btn sm" name="action" value="valide">{{ icon('check') }}Valider</button>
-    <button class="btn sm sec" name="action" value="ignore">Ignorer</button>
+    <button class="btn sm sec" name="action" value="ignore" onclick="return confirm('Supprimer les dépenses sélectionnées ? Les e-mails restent dans ta boîte et ne seront pas réimportés.')">Supprimer</button>
     <button class="btn sm ghost" name="action" value="a_valider">Remettre à valider</button>
   </div>
   {% if rows %}<div class="table-wrap"><table>
@@ -32,7 +32,7 @@
       <td><input type="checkbox" name="ids" value="{{ r.id }}" onchange="updateBulk()" style="min-height:auto;width:auto"></td>
       <td style="white-space:nowrap">{{ r.date|fdate or '?' }}</td>
       <td><a href="/depense/{{ r.id }}" class="cell-main" style="color:inherit">{{ r.vendor or '?' }}</a>{% if r.attachment %} <span class="muted" title="Pièce jointe">📎</span>{% endif %}
-        <div class="cell-sub">{{ r.event_name|event or r.email_subject or '' }}</div></td>
+        <div class="cell-sub">{% if r.message_id and r.account_id %}<a href="/depense/{{ r.id }}/mail" title="Ouvrir l'e-mail">{{ icon('mail') }} {{ r.event_name|event or r.email_subject or 'e-mail' }}</a>{% else %}{{ r.event_name|event or r.email_subject or '' }}{% endif %}</div></td>
       <td class="hide-m"><span class="pill">{{ r.category }}</span></td>
       <td class="hide-m cell-sub">{{ r.email_to|addr }}{% if master(r.account_id) and master(r.account_id) != r.email_to|addr %}<br><span class="muted small">boîte : {{ master(r.account_id) }}</span>{% endif %}</td>
       <td class="n hide-m">{{ r.amount_ht|eur }}</td><td class="n hide-m">{{ r.vat|eur }}</td><td class="n"><b>{{ r.amount_ttc|eur }}</b></td>

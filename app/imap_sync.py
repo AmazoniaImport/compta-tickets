@@ -122,11 +122,15 @@ def is_annex_pdf(name: str, text: str) -> bool:
     return bool(ANNEX.search(head)) and not re.search(r"\b(billet|e-?ticket|ticket|facture|invoice|re[çc]u|receipt)\b", (name or ""), re.I)
 
 
-def process_message(conn, account_id: int, m: dict, force_category: str | None = None) -> int:
+def process_message(conn, account_id: int, m: dict, force_category: str | None = None, explicit: bool = False) -> int:
     """Crée les dépenses pour un e-mail. Renvoie le nombre de dépenses créées.
 
     force_category : import demandé explicitement (scanner ou sujet mémorisé) ; on saute la détection
     automatique et on range la dépense dans cette catégorie."""
+    if db.is_deleted(conn, account_id, m["message_id"]):
+        if not explicit:
+            return 0  # effacé par Math : la relève automatique ne le réimporte pas
+        conn.execute("DELETE FROM deleted_messages WHERE account_id=? AND message_id=?", (account_id, m["message_id"]))
     names = [a["name"] for a in m["attachments"]]
     if force_category is None and matches_rules(m["subject"], subject_rules()):
         force_category = "Billetterie"
@@ -295,6 +299,7 @@ def scan(account_id: int, subjects: list[str], since: str | None = None, before:
     with db.get() as conn:
         acc = conn.execute("SELECT * FROM accounts WHERE id=?", (account_id,)).fetchone()
         known = {r[0] for r in conn.execute("SELECT message_id FROM expenses WHERE account_id=?", (account_id,))}
+        deleted = {r[0] for r in conn.execute("SELECT message_id FROM deleted_messages WHERE account_id=?", (account_id,))}
     if not acc:
         return {"error": "Boîte introuvable", "items": []}
     try:
@@ -335,7 +340,7 @@ def scan(account_id: int, subjects: list[str], since: str | None = None, before:
                 total -= 1
                 continue
             items.append({"uid": uid, "subject": _dh(h.get("Subject")), "from": _dh(h.get("From")),
-                          "to": _addr_only(_dh(h.get("To"))), "date": d, "already": mid in known})
+                          "to": _addr_only(_dh(h.get("To"))), "date": d, "already": mid in known, "deleted": mid in deleted})
         imap.logout()
         return {"items": items, "total": total}
     except Exception as e:
@@ -356,7 +361,7 @@ def import_uids(account_id: int, uids: list[int], category: str = "Billetterie")
                 raw = next((p[1] for p in msg_data if isinstance(p, tuple)), None)
                 if raw:
                     stats["lus"] += 1
-                    stats["depenses"] += process_message(conn, account_id, parse_message(raw), force_category=category)
+                    stats["depenses"] += process_message(conn, account_id, parse_message(raw), force_category=category, explicit=True)
                     conn.commit()
             imap.logout()
         except Exception as e:
@@ -436,3 +441,67 @@ def reextract(expense_ids: list[int]) -> dict:
                    + (f", {stats['introuvables']} e-mail(s) introuvable(s)" if stats["introuvables"] else "")
                    + (f" — erreur : {stats['error']}" if stats.get("error") else ""))
     return stats
+
+
+def message_view(raw: bytes) -> dict:
+    """E-mail complet pour l'affichage : en-têtes, HTML (ou texte) et pièces jointes."""
+    msg = email.message_from_bytes(raw)
+    html, plain, atts = None, [], []
+    for part in msg.walk():
+        if part.is_multipart():
+            continue
+        ctype = part.get_content_type()
+        fname = part.get_filename()
+        disp = (part.get("Content-Disposition") or "").lower()
+        payload = part.get_payload(decode=True) or b""
+        if fname or disp.startswith("attachment"):
+            atts.append({"name": _dh(fname) or "piece", "type": ctype, "size": len(payload)})
+            continue
+        if ctype not in ("text/html", "text/plain"):
+            continue
+        charset = part.get_content_charset() or "utf-8"
+        try:
+            txt = payload.decode(charset, errors="replace")
+        except LookupError:
+            txt = payload.decode("utf-8", errors="replace")
+        if ctype == "text/html" and html is None:
+            html = txt
+        elif ctype == "text/plain":
+            plain.append(txt)
+    return {"subject": _dh(msg.get("Subject")), "from": _dh(msg.get("From")), "to": _dh(msg.get("To")),
+            "date": _dh(msg.get("Date")), "html": html, "text": "\n".join(plain), "attachments": atts}
+
+
+def attachment_by_index(raw: bytes, idx: int):
+    msg = email.message_from_bytes(raw)
+    i = 0
+    for part in msg.walk():
+        if part.is_multipart():
+            continue
+        fname = part.get_filename()
+        if fname or (part.get("Content-Disposition") or "").lower().startswith("attachment"):
+            if i == idx:
+                return _dh(fname) or "piece", part.get_content_type(), part.get_payload(decode=True) or b""
+            i += 1
+    return None
+
+
+def fetch_original(expense_id: int):
+    """Va chercher l'e-mail d'origine d'une dépense dans sa boîte (lecture seule, sans le marquer lu)."""
+    with db.get() as conn:
+        r = conn.execute("SELECT e.message_id, a.* FROM expenses e JOIN accounts a ON a.id=e.account_id WHERE e.id=?",
+                         (expense_id,)).fetchone()
+    if not r or not r["message_id"]:
+        return None, "Cette dépense n'a pas d'e-mail d'origine (saisie à la main)."
+    acc = dict(r)
+    try:
+        imap = imaplib.IMAP4_SSL(acc["host"], acc["port"], timeout=60)
+        imap.login(acc["username"], crypto.decrypt(acc["password_enc"]))
+        imap.select(f'"{_scan_folder(imap, acc)}"', readonly=True)
+        raw = _fetch_by_message_id(imap, r["message_id"])
+        imap.logout()
+    except Exception as e:
+        return None, f"Connexion à la boîte impossible : {e}"
+    if not raw:
+        return None, "E-mail introuvable dans la boîte (supprimé ou déplacé ?)."
+    return raw, None

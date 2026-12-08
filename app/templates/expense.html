@@ -5,7 +5,7 @@
 </div>
 <div class="split">
   <form method="post" class="card">
-    {% if e.email_subject %}<p class="muted small" style="margin-top:0">✉️ {{ e.email_subject }}{% if e.email_from %}<br>De {{ e.email_from }}{% endif %}{% if e.email_to %} → {{ e.email_to|addr }}{% endif %}{% if master(e.account_id) %}<br>Boîte principale : {{ master(e.account_id) }}{% endif %}</p>{% endif %}
+    {% if e.email_subject %}<p class="muted small" style="margin-top:0">{% if e.message_id and e.account_id %}<a href="/depense/{{ e.id }}/mail">{{ icon('mail') }} {{ e.email_subject }}</a>{% else %}✉️ {{ e.email_subject }}{% endif %}{% if e.email_from %}<br>De {{ e.email_from }}{% endif %}{% if e.email_to %} → {{ e.email_to|addr }}{% endif %}{% if master(e.account_id) %}<br>Boîte principale : {{ master(e.account_id) }}{% endif %}</p>{% endif %}
     <fieldset><legend>Achat</legend>
       <div class="form-grid">
         <label>Date d'achat<input type="date" name="date" value="{{ e.date or '' }}"></label>
@@ -57,7 +57,7 @@
       <button class="btn" name="next" value="/depenses">{{ icon('check') }}Valider</button>
       {% if e.status == 'a_valider' %}<button class="btn sec" name="next" value="suivante">Valider et suivante →</button>{% endif %}
       {% if e.account_id %}<button class="btn sec" formaction="/depense/{{ e.id }}/relire" title="Relire l'e-mail d'origine pour compléter les places et les infos manquantes">{{ icon('sync') }}Relire l'e-mail</button>{% endif %}
-      <button class="btn danger" formaction="/depense/{{ e.id }}/ignorer">Ignorer</button>
+      <button class="btn danger" formaction="/depense/{{ e.id }}/ignorer" onclick="return confirm('Supprimer cette dépense ? L\'e-mail reste dans ta boîte et ne sera pas réimporté.')">Supprimer</button>
     </div>
   </form>
   <div class="card">
