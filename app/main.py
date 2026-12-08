@@ -777,3 +777,182 @@ def change_password(request: Request, current: str = Form(...), new: str = Form(
         return settings(request, error="Le nouveau mot de passe doit faire au moins 10 caractères et être confirmé.", tab="securite")
     db.set_setting("password_hash", _hash_pw(new))
     return RedirectResponse("/reglages?tab=securite&msg=" + quote("Mot de passe modifié."), status_code=303)
+
+
+# ---------- Seatiks : annonces et livraison ----------
+
+TRANSFER_METHODS = ["External Transfer", "Mobile Link/PKPASS", "E-ticket", "Mobile Screenshot", "Paper", "Local Delivery"]
+SPLIT_TYPES = ["Any split", "None", "All together", "Avoid leaving one", "multiple of 2", "multiple of 3", "multiple of 4"]
+
+
+def _flash(url: str, msg: str | None = None, error: str | None = None):
+    q = {k: v for k, v in (("msg", msg), ("error", error)) if v}
+    return RedirectResponse(url + ("&" if "?" in url else "?") + urlencode(q) if q else url, status_code=303)
+
+
+@app.get("/billets/{eid}/vendre", response_class=HTMLResponse)
+def seatiks_sell(request: Request, eid: int, q: str | None = None, event_id: str | None = None, error: str | None = None):
+    with db.get() as c:
+        e = c.execute("SELECT * FROM expenses WHERE id=?", (eid,)).fetchone()
+    if not e:
+        return RedirectResponse("/billets", status_code=303)
+    ctx = dict(e=e, nav="tickets", error=error, events=[], ev=None, platforms=[], transfer_methods=TRANSFER_METHODS,
+               split_types=SPLIT_TYPES, q=q if q is not None else (extract.short_event(e["event_name"]) or ""),
+               seats=seats_mod.loads(e["seats"]), has_key=bool(seatiks.key()))
+    if not ctx["has_key"]:
+        return render(request, "seatiks_sell.html", ctx)
+    try:
+        if event_id:
+            ctx["ev"] = seatiks.event(event_id)
+            ctx["platforms"] = [p for p in seatiks.platforms() if p.get("available", True)]
+        else:
+            df = dt = None
+            if e["event_date"] and not q:
+                from datetime import timedelta
+                d0 = date.fromisoformat(e["event_date"][:10])
+                df, dt = (d0 - timedelta(days=1)).isoformat(), (d0 + timedelta(days=2)).isoformat()
+            words = ctx["q"]
+            ctx["events"] = seatiks.search_events(words, df, dt)
+            if not ctx["events"] and df:  # nom écrit autrement chez Seatiks : on cherche par date seule
+                ctx["events"] = seatiks.search_events("", df, dt)
+    except Exception as ex:
+        ctx["error"] = f"Seatiks : {ex}"
+    return render(request, "seatiks_sell.html", ctx)
+
+
+@app.post("/billets/{eid}/vendre")
+async def seatiks_sell_post(request: Request, eid: int):
+    f = await request.form()
+    def num(v):
+        try:
+            return float(str(v).replace(",", ".")) if v not in (None, "") else None
+        except ValueError:
+            return None
+    item = {"event_id": f.get("event_id"), "section": f.get("section"), "row": (f.get("row") or "").strip() or None,
+            "first_seat": (f.get("first_seat") or "").strip() or None, "hide_seats": f.get("hide_seats") == "1",
+            "quantity": int(f.get("quantity") or 1), "price": num(f.get("price")), "price_currency": f.get("currency") or "EUR",
+            "face_value": num(f.get("face_value")), "split_type": f.get("split_type") or None,
+            "transfer_method": f.get("transfer_method"), "platforms": f.getlist("platforms") or None}
+    if item["face_value"]:
+        item["face_value_currency"] = item["price_currency"]
+    back = f"/billets/{eid}/vendre?event_id={quote(str(item['event_id'] or ''))}"
+    if not item["price"] or not item["section"]:
+        return _flash(back, error="Choisis une section et indique un prix par billet.")
+    try:
+        r = seatiks.create_listing(eid, item)
+    except Exception as ex:
+        return _flash(back, error=f"Seatiks a refusé l'annonce : {ex}")
+    st = {"created": "Annonce créée et publiée", "duplicate": "Annonce déjà existante",
+          "pending_approval": "Annonce envoyée, en attente de validation par Seatiks"}.get(r.get("status"), r.get("status"))
+    return _flash("/annonces", msg=f"{st}.")
+
+
+@app.get("/annonces", response_class=HTMLResponse)
+def seatiks_listings(request: Request, msg: str | None = None, error: str | None = None):
+    rows, has_key = [], bool(seatiks.key())
+    if has_key:
+        try:
+            rows = seatiks.listings()
+        except Exception as ex:
+            error = f"Seatiks : {ex}"
+    with db.get() as c:
+        exp = {r["id"]: r for r in c.execute("SELECT id, event_name, email_subject, amount_ttc, quantity FROM expenses")}
+    for r in rows:
+        r["_expense"] = exp.get(seatiks.expense_of(r))
+    return render(request, "seatiks_listings.html", dict(rows=rows, msg=msg, error=error, has_key=has_key, nav="tickets"))
+
+
+@app.post("/annonces/{lid}/modifier")
+def seatiks_listing_edit(lid: str, price: str = Form(""), quantity: str = Form("")):
+    try:
+        ch = {"price": float(price.replace(",", ".")) if price.strip() else None,
+              "quantity": int(quantity) if quantity.strip() else None}
+        seatiks.update_listing(lid, ch)
+    except Exception as ex:
+        return _flash("/annonces", error=f"Modification refusée : {ex}")
+    return _flash("/annonces", msg="Annonce mise à jour.")
+
+
+@app.post("/annonces/{lid}/publier")
+def seatiks_listing_publish(lid: str, on: str = Form("1")):
+    try:
+        seatiks.publish(lid, on == "1")
+    except Exception as ex:
+        return _flash("/annonces", error=f"Seatiks : {ex}")
+    return _flash("/annonces", msg="Annonce publiée." if on == "1" else "Annonce retirée de la vente.")
+
+
+@app.post("/annonces/{lid}/supprimer")
+def seatiks_listing_delete(lid: str):
+    try:
+        seatiks.delete_listing(lid)
+    except Exception as ex:
+        return _flash("/annonces", error=f"Suppression refusée : {ex}")
+    return _flash("/annonces", msg="Annonce supprimée.")
+
+
+def _seatiks_sale_id(sid: int) -> tuple:
+    with db.get() as c:
+        s = c.execute("SELECT * FROM sales WHERE id=?", (sid,)).fetchone()
+    api_id = s["message_id"][len("seatiks:"):] if s and (s["message_id"] or "").startswith("seatiks:") else None
+    return s, api_id
+
+
+@app.get("/ventes/{sid}/livrer", response_class=HTMLResponse)
+def seatiks_deliver(request: Request, sid: int, msg: str | None = None, error: str | None = None):
+    s, api_id = _seatiks_sale_id(sid)
+    if not s:
+        return RedirectResponse("/ventes", status_code=303)
+    api_sale = dlv = None
+    if api_id:
+        try:
+            api_sale, dlv = seatiks.sale(api_id), seatiks.delivery(api_id)
+        except Exception as ex:
+            error = error or f"Seatiks : {ex}"
+    return render(request, "seatiks_deliver.html", dict(s=s, api_id=api_id, sale=api_sale, dlv=dlv, msg=msg, error=error, nav="tickets"))
+
+
+@app.post("/ventes/{sid}/livrer/fichiers")
+async def seatiks_deliver_files(sid: int, files: list[UploadFile] = File(...)):
+    s, api_id = _seatiks_sale_id(sid)
+    back = f"/ventes/{sid}/livrer"
+    payload = [(f.filename or "billet.pdf", await f.read(), f.content_type or "application/pdf") for f in files if f.filename]
+    if not api_id or not payload:
+        return _flash(back, error="Choisis au moins un fichier.")
+    try:
+        seatiks.deliver_files(api_id, payload)
+    except Exception as ex:
+        return _flash(back, error=f"Livraison refusée : {ex}")
+    return _flash(back, msg=f"{len(payload)} fichier(s) envoyé(s) à Seatiks.")
+
+
+@app.post("/ventes/{sid}/livrer/liens")
+def seatiks_deliver_links(sid: int, links: str = Form(""), android: str = Form("")):
+    s, api_id = _seatiks_sale_id(sid)
+    back = f"/ventes/{sid}/livrer"
+    ios = [l.strip() for l in links.splitlines() if l.strip()]
+    andr = [l.strip() for l in android.splitlines() if l.strip()]
+    if not api_id or not ios:
+        return _flash(back, error="Colle au moins un lien (un par ligne).")
+    payload = [{"ios": a, "android": b} for a, b in zip(ios, andr)] if andr and len(andr) == len(ios) else ios
+    try:
+        seatiks.deliver_links(api_id, payload)
+    except Exception as ex:
+        return _flash(back, error=f"Livraison refusée : {ex}")
+    return _flash(back, msg="Liens envoyés : la vente est livrée.")
+
+
+@app.post("/ventes/{sid}/livrer/transfert")
+async def seatiks_deliver_transfer(sid: int, proof: UploadFile = File(...), source: str = Form("Ticketmaster")):
+    s, api_id = _seatiks_sale_id(sid)
+    back = f"/ventes/{sid}/livrer"
+    data = await proof.read()
+    if not api_id or not data:
+        return _flash(back, error="Ajoute la capture du transfert.")
+    if len(data) > 700_000:
+        return _flash(back, error="Capture trop lourde (700 Ko max chez Seatiks) : envoie un JPEG plus petit.")
+    try:
+        seatiks.deliver_transfer(api_id, (proof.filename or "preuve.jpg", data, proof.content_type or "image/jpeg"), source or None)
+    except Exception as ex:
+        return _flash(back, error=f"Livraison refusée : {ex}")
+    return _flash(back, msg="Preuve de transfert envoyée.")

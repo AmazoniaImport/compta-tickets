@@ -1,0 +1,29 @@
+{% extends "base.html" %}{% block body %}
+<div class="head"><div><h1>Annonces Seatiks</h1><div class="sub">Tes billets en vente, prix et publication</div></div>
+  <a class="btn sec" href="/billets?vue=stock">{{ icon('ticket') }}Stock</a></div>
+{% if error %}<div class="alert err">{{ icon('alert') }}<div>{{ error }}</div></div>{% endif %}
+{% if msg %}<div class="alert ok">{{ icon('check') }}<div>{{ msg }}</div></div>{% endif %}
+{% if not has_key %}<div class="alert warn">{{ icon('alert') }}<div>Enregistre ta clé API dans <a href="/reglages?tab=seatiks">Réglages › Seatiks</a>.</div></div>{% endif %}
+<div class="card">
+  {% if rows %}<div class="table-wrap"><table class="stack-m">
+    <thead><tr><th>Annonce</th><th>Date</th><th class="n">Billets</th><th class="n">Prix</th><th>Statut</th><th></th></tr></thead>
+    <tbody>{% for r in rows %}<tr>
+      <td><div class="cell-main">{{ r.event.name if r.event else '?' }}</div>
+        <div class="cell-sub">{{ (r.section or {}).name or '' }}{% if r.row and r.row != 'TBA' %} · rang {{ r.row }}{% endif %}{% if r.first_seat %} · siège {{ r.first_seat }}{% endif %} · {{ r.transfer_method or '' }}{% if r.short_id %} · n° {{ r.short_id }}{% endif %}</div>
+        {% if r._expense %}<div class="cell-sub">Billet : <a href="/depense/{{ r._expense.id }}">{{ r._expense.event_name|event or r._expense.email_subject }}</a> · coût {{ r._expense.amount_ttc|eur }}</div>{% endif %}</td>
+      <td data-label="Date" style="white-space:nowrap">{{ ((r.event or {}).start_date or '')[:10]|fdate }}</td>
+      <td class="n" data-label="Billets">{{ r.quantity }}{% if r.on_hold_quantity %}<div class="cell-sub">{{ r.on_hold_quantity }} réservé(s)</div>{% endif %}</td>
+      <td class="n" data-label="Prix">{{ (r.price or {}).amount }} {{ (r.price or {}).currency }}</td>
+      <td data-label="Statut">{% if r.status == 'published' %}<span class="pill good">en vente</span>{% else %}<span class="pill">retirée</span>{% endif %}
+        {% if r.distribution %}<div class="cell-sub">{{ r.distribution.published_count or 0 }} plateforme(s){% if r.distribution.error_count %}, {{ r.distribution.error_count }} erreur(s){% endif %}</div>{% endif %}</td>
+      <td><form method="post" action="/annonces/{{ r.id }}/modifier" style="display:flex;gap:4px;margin-bottom:4px">
+          <input name="price" placeholder="prix" style="width:80px;min-height:32px" inputmode="decimal">
+          <input name="quantity" placeholder="qté" style="width:56px;min-height:32px" inputmode="numeric">
+          <button class="btn sec small">OK</button></form>
+        <div style="display:flex;gap:4px">
+          <form method="post" action="/annonces/{{ r.id }}/publier"><input type="hidden" name="on" value="{{ '0' if r.status == 'published' else '1' }}"><button class="btn sec small">{{ 'Retirer' if r.status == 'published' else 'Publier' }}</button></form>
+          <form method="post" action="/annonces/{{ r.id }}/supprimer" onsubmit="return confirm('Supprimer cette annonce sur Seatiks ?')"><button class="btn sec small">Supprimer</button></form></div></td>
+    </tr>{% endfor %}</tbody></table></div>
+  {% else %}<div class="empty">{{ icon('ticket') }}<div>Aucune annonce. Mets un billet en vente depuis <a href="/billets?vue=stock">Billets › Stock</a> (bouton « Vendre »).</div></div>{% endif %}
+</div>
+{% endblock %}

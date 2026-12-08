@@ -120,7 +120,7 @@ p.onchange();
   <h2>Ventes Seatiks (API)</h2>
   {% if seatiks_key %}<div class="alert ok">{{ icon('check') }}<div>Clé enregistrée (chiffrée). Les ventes sont relevées à chaque relève des boîtes mail{% if seatiks_last %}, dernière le {{ seatiks_last }}{% endif %}.</div></div>{% endif %}
   {% if seatiks_status %}<div class="alert {{ 'err' if seatiks_status.startswith('erreur') else 'ok' }}">{{ icon('alert' if seatiks_status.startswith('erreur') else 'check') }}<div>Dernière relève : {{ seatiks_status }}</div></div>{% endif %}
-  <p class="muted">Sur Seatiks : Settings › Developers › créer une clé avec le droit <b>sales:read</b> (lecture seule suffit). Les clés <code>stk_live_</code> sont accordées sur demande par Seatiks ; une clé <code>stk_test_</code> ne voit que des ventes fictives.</p>
+  <p class="muted">Sur Seatiks : Settings › Developers › créer une clé. <b>Lire les ventes</b> suffit pour suivre tes ventes ; coche aussi <b>Lire les événements</b>, <b>Lire / créer les annonces</b> et <b>Livrer les billets</b> pour mettre en vente et livrer depuis l'app (Billets › vendre, Billets › Annonces, Ventes › Livrer). Les clés <code>stk_live_</code> sont accordées sur demande par Seatiks ; une clé <code>stk_test_</code> ne voit que des ventes fictives.</p>
   <form method="post" action="/reglages/seatiks">
     <label>Clé API<input type="password" name="cle" placeholder="{{ 'Déjà enregistrée (colle une nouvelle clé pour la remplacer)' if seatiks_key else 'stk_live_…' }}" autocomplete="off"></label><br>
     <div style="display:flex;gap:8px;flex-wrap:wrap">

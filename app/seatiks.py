@@ -4,6 +4,7 @@ import json
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 
 from . import crypto, db, fx, sales
 
@@ -26,20 +27,49 @@ def set_key(k: str | None):
     db.set_setting("seatiks_key", crypto.encrypt(k) if k else "")
 
 
-def _get(path: str, k: str, params: dict | None = None) -> dict:
-    url = API + path + ("?" + urllib.parse.urlencode(params) if params else "")
-    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {k}", "Accept": "application/json",
-                                               "User-Agent": "compta-tickets/1.0"})
+class SeatiksError(RuntimeError):
+    pass
+
+
+def _multipart(files: list[tuple[str, bytes, str]]) -> tuple[bytes, str]:
+    boundary = "----compta" + uuid.uuid4().hex
+    out = b""
+    for name, data, ctype in files:
+        safe = name.replace('"', "_")
+        out += (f"--{boundary}\r\nContent-Disposition: form-data; name=\"files\"; filename=\"{safe}\"\r\n"
+                f"Content-Type: {ctype}\r\n\r\n").encode() + data + b"\r\n"
+    out += f"--{boundary}--\r\n".encode()
+    return out, f"multipart/form-data; boundary={boundary}"
+
+
+def _req(method: str, path: str, k: str | None = None, params: dict | None = None, body: dict | None = None,
+         files: list | None = None) -> dict:
+    k = k or key()
+    if not k:
+        raise SeatiksError("aucune clé Seatiks enregistrée (Réglages › Seatiks)")
+    url = API + path + ("?" + urllib.parse.urlencode({a: b for a, b in params.items() if b not in (None, "")}) if params else "")
+    headers = {"Authorization": f"Bearer {k}", "Accept": "application/json", "User-Agent": "compta-tickets/1.0"}
+    data = None
+    if files:
+        data, headers["Content-Type"] = _multipart(files)
+    elif body is not None:
+        data, headers["Content-Type"] = json.dumps(body).encode(), "application/json"
+    req = urllib.request.Request(url, data=data, method=method, headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=30) as r:
-            return json.loads(r.read().decode())
+        with urllib.request.urlopen(req, timeout=60) as r:
+            raw = r.read().decode()
+            return json.loads(raw) if raw.strip() else {}
     except urllib.error.HTTPError as e:
         try:
             err = json.loads(e.read().decode()).get("error") or {}
             msg = f"{e.code} {err.get('code', '')} {err.get('message', '')}".strip()
         except Exception:
             msg = f"HTTP {e.code}"
-        raise RuntimeError(msg) from None
+        raise SeatiksError(msg) from None
+
+
+def _get(path: str, k: str | None = None, params: dict | None = None) -> dict:
+    return _req("GET", path, k, params)
 
 
 def test(k: str) -> str:
@@ -138,3 +168,102 @@ def sync() -> dict:
         stats["error"] = str(e)
     db.set_setting("seatiks_last", __import__("datetime").datetime.now().strftime("%Y-%m-%d %H:%M"))
     return stats
+
+
+# ---------- Événements, annonces, livraison ----------
+
+def search_events(q: str, date_from: str | None = None, date_to: str | None = None) -> list[dict]:
+    return _get("/v1/events", params={"q": q[:100], "date_from": date_from, "date_to": date_to, "limit": 50}).get("data") or []
+
+
+def event(event_id: str) -> dict:
+    return _get(f"/v1/events/{urllib.parse.quote(event_id)}")
+
+
+_platforms_cache: dict = {}
+
+
+def platforms() -> list[dict]:
+    if not _platforms_cache.get("data"):
+        _platforms_cache["data"] = _get("/v1/platforms").get("data") or []
+    return _platforms_cache["data"]
+
+
+def listings() -> list[dict]:
+    out, cursor = [], None
+    for _ in range(5):
+        page = _get("/v1/listings", params={"limit": 200, "cursor": cursor})
+        out += page.get("data") or []
+        cursor = page.get("next_cursor")
+        if not page.get("has_more") or not cursor:
+            break
+    return out
+
+
+def listing(lid: str) -> dict:
+    return _get(f"/v1/listings/{urllib.parse.quote(lid)}")
+
+
+NOTE_PREFIX = "compta#"
+
+
+def expense_of(lst: dict) -> int | None:
+    """Billet de la compta lié à une annonce (noté dans la note interne de l'annonce, invisible des acheteurs)."""
+    note = lst.get("internal_note") or ""
+    if note.startswith(NOTE_PREFIX):
+        try:
+            return int(note[len(NOTE_PREFIX):].split()[0])
+        except ValueError:
+            return None
+    return None
+
+
+def create_listing(expense_id: int, item: dict) -> dict:
+    """Crée une annonce. item : champs de ListingCreate. Renvoie le résultat Seatiks pour cette annonce."""
+    item = {a: b for a, b in item.items() if b not in (None, "", [])}
+    item["internal_note"] = f"{NOTE_PREFIX}{expense_id}"
+    item.setdefault("idempotency_key", f"compta-{expense_id}-{uuid.uuid4().hex[:10]}")
+    res = _req("POST", "/v1/listings", body={"listings": [item]})
+    r = (res.get("data") or [{}])[0]
+    if r.get("status") == "error":
+        err = r.get("error") or {}
+        hint = ""
+        if err.get("code") == "rejected":
+            hint = " (tant que ton compte a moins de 5 ventes, Seatiks exige une preuve d'achat : crée cette annonce depuis le site Seatiks)"
+        raise SeatiksError(f"{err.get('code', '')} {err.get('message', '')}{hint}".strip())
+    return r
+
+
+def update_listing(lid: str, changes: dict) -> dict:
+    changes = {a: b for a, b in changes.items() if b is not None}
+    if {"quantity", "first_seat", "section", "row"} & set(changes):
+        changes["expected_inventory_version"] = listing(lid).get("inventory_version")
+    return _req("PATCH", f"/v1/listings/{urllib.parse.quote(lid)}", body=changes)
+
+
+def publish(lid: str, on: bool) -> dict:
+    return _req("POST", f"/v1/listings/{urllib.parse.quote(lid)}/{'publish' if on else 'unpublish'}")
+
+
+def delete_listing(lid: str) -> dict:
+    return _req("DELETE", f"/v1/listings/{urllib.parse.quote(lid)}")
+
+
+def sale(sid: str) -> dict:
+    return _get(f"/v1/sales/{urllib.parse.quote(sid)}")
+
+
+def delivery(sid: str) -> dict:
+    return _get(f"/v1/sales/{urllib.parse.quote(sid)}/delivery")
+
+
+def deliver_files(sid: str, files: list[tuple[str, bytes, str]]) -> dict:
+    return _req("POST", f"/v1/sales/{urllib.parse.quote(sid)}/delivery/files", files=files)
+
+
+def deliver_links(sid: str, links: list) -> dict:
+    return _req("POST", f"/v1/sales/{urllib.parse.quote(sid)}/delivery/links", body={"links": links})
+
+
+def deliver_transfer(sid: str, proof: tuple[str, bytes, str], source: str | None) -> dict:
+    return _req("POST", f"/v1/sales/{urllib.parse.quote(sid)}/delivery/transfer", params={"transfer_source": source}, files=[proof])

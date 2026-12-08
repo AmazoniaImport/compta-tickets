@@ -1,0 +1,31 @@
+{% extends "base.html" %}{% block body %}
+<div class="head"><div><h1>Livrer la vente</h1>
+  <div class="sub">{{ s.event_name or '?' }} · {{ s.quantity or '?' }} billet(s) · {{ s.total|eur }}{% if s.order_no %} · n° {{ s.order_no }}{% endif %}</div></div>
+  <a class="btn sec" href="/ventes">{{ icon('list') }}Ventes</a></div>
+{% if error %}<div class="alert err">{{ icon('alert') }}<div>{{ error }}</div></div>{% endif %}
+{% if msg %}<div class="alert ok">{{ icon('check') }}<div>{{ msg }}</div></div>{% endif %}
+{% if not api_id %}<div class="alert warn">{{ icon('alert') }}<div>Cette vente vient d'un e-mail, pas de l'API Seatiks : livre-la depuis la plateforme concernée.</div></div>
+{% elif sale %}
+{% set tm = sale.transfer_method %}
+<div class="card" style="max-width:720px">
+  <p>Statut : <b>{{ {'awaiting_delivery':'à livrer','awaiting_retransfer':'à relivrer','delivered':'livrée','replacement':'remplacement'}.get(sale.status, sale.status) }}</b> · type : <b>{{ tm or '?' }}</b> · {{ sale.marketplace or '' }}{% if sale.section %} · {{ sale.section }}{% endif %}{% if sale.row %} rang {{ sale.row }}{% endif %}</p>
+  {% if dlv and (dlv.files or dlv.links or dlv.proofs) %}<p class="muted small">Déjà livré : {{ (dlv.files or [])|length }} fichier(s), {{ (dlv.links or [])|length }} lien(s), {{ (dlv.proofs or [])|length }} preuve(s){% if dlv.delivered_at %}, le {{ dlv.delivered_at[:10]|fdate }}{% endif %}.</p>{% endif %}
+  {% if tm in ('E-ticket', 'Mobile Screenshot') %}
+  <form method="post" action="/ventes/{{ s.id }}/livrer/fichiers" enctype="multipart/form-data">
+    <label>Un fichier par billet (PDF, PNG, JPEG ou PKPASS, 10 Mo max)<input type="file" name="files" multiple required accept=".pdf,.png,.jpg,.jpeg,.pkpass"></label><br>
+    <button class="btn">Envoyer les billets</button></form>
+  {% elif tm == 'Mobile Link/PKPASS' %}
+  <form method="post" action="/ventes/{{ s.id }}/livrer/liens">
+    <label>Liens iPhone (ou liens uniques), un par ligne<textarea name="links" rows="4" required></textarea></label>
+    <label>Liens Android, un par ligne (si la plateforme demande des paires)<textarea name="android" rows="3"></textarea></label><br>
+    <button class="btn">Envoyer les liens</button></form>
+  {% else %}
+  <form method="post" action="/ventes/{{ s.id }}/livrer/transfert" enctype="multipart/form-data">
+    <p class="muted">Transfère les billets à l'acheteur depuis l'appli d'origine, puis envoie la capture du transfert terminé.</p>
+    {% if tm == 'External Transfer' %}<label>Transféré depuis<select name="source">{% for x in ['Ticketmaster','AXS','FIFA','Other'] %}<option>{{ x }}</option>{% endfor %}</select></label>{% endif %}
+    <label>Capture du transfert (JPEG/PNG, 700 Ko max)<input type="file" name="proof" required accept=".jpg,.jpeg,.png,.pdf"></label><br>
+    <button class="btn">Envoyer la preuve</button></form>
+  {% endif %}
+</div>
+{% endif %}
+{% endblock %}

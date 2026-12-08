@@ -1,0 +1,45 @@
+{% extends "base.html" %}{% block body %}
+<div class="head"><div><h1>Mettre en vente sur Seatiks</h1>
+  <div class="sub">{{ e.event_name|event or e.email_subject }}{% if e.event_date %} · {{ e.event_date|fdate }}{% endif %} · {{ e.quantity or '?' }} billet(s) · coût {{ e.amount_ttc|eur }}</div></div>
+  <a class="btn sec" href="/billets">{{ icon('ticket') }}Billets</a></div>
+{% if error %}<div class="alert err">{{ icon('alert') }}<div>{{ error }}</div></div>{% endif %}
+{% if not has_key %}<div class="alert warn">{{ icon('alert') }}<div>Enregistre d'abord ta clé API dans <a href="/reglages?tab=seatiks">Réglages › Seatiks</a>.</div></div>
+{% elif not ev %}
+<div class="card">
+  <h2>1. Trouve l'événement chez Seatiks</h2>
+  <form method="get" style="display:flex;gap:8px;margin-bottom:12px"><input name="q" value="{{ q }}" placeholder="Nom de l'événement"><button class="btn sec">Chercher</button></form>
+  {% if events %}<div class="table-wrap"><table><tbody>{% for v in events %}<tr>
+    <td><div class="cell-main">{{ v.name }}</div><div class="cell-sub">{{ v.venue or '' }}{% if v.city %}, {{ v.city }}{% endif %}</div></td>
+    <td style="white-space:nowrap">{{ (v.start_date or '')[:10]|fdate }} {{ (v.start_date or '')[11:16] }}</td>
+    <td>{% if v.listable %}<a class="btn small" href="?event_id={{ v.id }}">Choisir</a>{% else %}<span class="muted small">pas encore ouvert à la vente</span>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+  {% else %}<div class="empty">{{ icon('search') }}<div>Aucun événement trouvé. Essaie un autre nom (artiste seul, par exemple).</div></div>{% endif %}
+</div>
+{% else %}
+{% set s0 = seats[0] if seats else {} %}
+<form method="post" class="card" style="max-width:720px">
+  <h2>2. {{ ev.name }} · {{ (ev.start_date or '')[:10]|fdate }} · {{ ev.venue or '' }}</h2>
+  <p class="small"><a href="?q={{ q|urlencode }}">Changer d'événement</a></p>
+  <input type="hidden" name="event_id" value="{{ ev.id }}">
+  <label>Section<select name="section" required>
+    <option value="">— choisir —</option>
+    {% for c in (ev.sections or [])|groupby('category') %}<optgroup label="{{ c.grouper or 'Sections' }}">{% for x in c.list %}
+      <option value="{{ x.key }}" {{ 'selected' if s0.bloc and (x.name or '')|upper == s0.bloc|upper }}>{{ x.name or x.key }}</option>{% endfor %}</optgroup>{% endfor %}
+  </select></label>
+  <div class="grid g-2e"><label>Rang<input name="row" value="{{ s0.rang or '' }}" maxlength="20"></label>
+    <label>Premier siège<input name="first_seat" value="{{ (s0.place or '')|string|replace(' ', '') }}" maxlength="10"></label></div>
+  <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="hide_seats" value="1" style="width:auto;min-height:auto"> Cacher rang et sièges aux acheteurs</label>
+  <div class="grid g-2e">
+    <label>Nombre de billets<input type="number" name="quantity" min="1" value="{{ e.quantity or 1 }}" required></label>
+    <label>Prix par billet<input name="price" inputmode="decimal" required placeholder="ex. 180"></label>
+    <label>Devise<select name="currency">{% for c in ['EUR','GBP','USD','CHF','CAD','AUD','AED'] %}<option>{{ c }}</option>{% endfor %}</select></label>
+    <label>Valeur faciale (par billet, facultatif)<input name="face_value" inputmode="decimal" value="{{ '%.2f'|format(e.amount_ttc / e.quantity) if e.amount_ttc and e.quantity else '' }}"></label>
+    <label>Type de billet<select name="transfer_method">{% for t in transfer_methods %}<option>{{ t }}</option>{% endfor %}</select></label>
+    <label>Vente par lots<select name="split_type">{% for t in split_types %}<option>{{ t }}</option>{% endfor %}</select></label>
+  </div>
+  <fieldset><legend>Plateformes</legend><div style="display:flex;flex-wrap:wrap;gap:6px 16px">
+    {% for p in platforms %}<label style="display:flex;gap:6px;align-items:center;font-weight:500"><input type="checkbox" name="platforms" value="{{ p.id }}" checked style="width:auto;min-height:auto">{{ p.label }}</label>{% endfor %}
+  </div><p class="muted small">Tout coché = toutes les plateformes. Les plateformes liées entre elles partent ensemble.</p></fieldset>
+  <div class="sticky-actions"><button class="btn">{{ icon('check') }}Publier l'annonce</button></div>
+</form>
+{% endif %}
+{% endblock %}
