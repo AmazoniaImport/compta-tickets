@@ -3,7 +3,7 @@
 {% if error %}<div class="alert err">{{ icon('alert') }}<div>{{ error }}</div></div>{% endif %}
 {% if msg %}<div class="alert ok">{{ icon('check') }}<div>{{ msg }}</div></div>{% endif %}
 <div class="tabs">
-  {% for k, l in [('boites','Boîtes mail'),('apparence','Apparence'),('app','Application mobile'),('ia','IA'),('alertes','Alertes Discord'),('securite','Sécurité')] %}<a href="/reglages?tab={{ k }}" class="{{ 'on' if tab==k }}">{{ l }}</a>{% endfor %}
+  {% for k, l in [('boites','Boîtes mail'),('apparence','Apparence'),('app','Application mobile'),('ia','IA'),('alertes','Alertes Discord'),('seatiks','Seatiks'),('securite','Sécurité')] %}<a href="/reglages?tab={{ k }}" class="{{ 'on' if tab==k }}">{{ l }}</a>{% endfor %}
 </div>
 
 {% if tab == 'boites' %}
@@ -113,6 +113,22 @@ p.onchange();
   </form>
   <p class="muted small">Tu reçois : 💰 chaque vente lue dans un e-mail (viagogo, StubHub, Seatiks…), 🎟️ billets disponibles au téléchargement,
     🟠 billets invendus à J-30, 🔴 à J-7, ❌ concert passé sans vente. Chaque alerte n'est envoyée qu'une fois.</p>
+</div>
+
+{% elif tab == 'seatiks' %}
+<div class="card" style="max-width:640px">
+  <h2>Ventes Seatiks (API)</h2>
+  {% if seatiks_key %}<div class="alert ok">{{ icon('check') }}<div>Clé enregistrée (chiffrée). Les ventes sont relevées à chaque relève des boîtes mail{% if seatiks_last %}, dernière le {{ seatiks_last }}{% endif %}.</div></div>{% endif %}
+  {% if seatiks_status %}<div class="alert {{ 'err' if seatiks_status.startswith('erreur') else 'ok' }}">{{ icon('alert' if seatiks_status.startswith('erreur') else 'check') }}<div>Dernière relève : {{ seatiks_status }}</div></div>{% endif %}
+  <p class="muted">Sur Seatiks : Settings › Developers › créer une clé avec le droit <b>sales:read</b> (lecture seule suffit). Les clés <code>stk_live_</code> sont accordées sur demande par Seatiks ; une clé <code>stk_test_</code> ne voit que des ventes fictives.</p>
+  <form method="post" action="/reglages/seatiks">
+    <label>Clé API<input type="password" name="cle" placeholder="{{ 'Déjà enregistrée (colle une nouvelle clé pour la remplacer)' if seatiks_key else 'stk_live_…' }}" autocomplete="off"></label><br>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="btn" name="action" value="save">{{ 'Enregistrer et relever' if not seatiks_key else 'Relever maintenant' }}</button>
+      {% if seatiks_key %}<button class="btn sec" name="action" value="remove" onclick="return confirm('Supprimer la clé Seatiks ?')">Supprimer la clé</button>{% endif %}
+    </div>
+  </form>
+  <p class="muted small">Chaque vente (plateforme, n°, concert, bloc/rang, nb de billets, montant versé) arrive dans Billets › Ventes, est rattachée au billet acheté et part en alerte Discord. Une vente annulée sur Seatiks est retirée.</p>
 </div>
 
 {% elif tab == 'securite' %}

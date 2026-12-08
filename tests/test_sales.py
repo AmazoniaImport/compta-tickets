@@ -99,3 +99,24 @@ def test_banques_ecartees():
          "date": "2026-12-08", "body": "Paiement carte 45,00 € chez TICKETMASTER", "attachments": []}
     with db.get() as c:
         assert imap_sync.process_message(c, 1, m) == 0
+
+
+def test_seatiks_api(monkeypatch):
+    from app import seatiks
+    _setup()
+    sale = {"object": "sale", "id": "u-1", "short_id": "SK123", "mode": "live", "marketplace": "StubHub", "status": "awaiting_delivery",
+            "event": {"name": "Tyson Fury vs Anthony Joshua", "start_date": "2026-12-11T17:00:00+00:00", "venue": "Principality Stadium", "city": "Cardiff"},
+            "section": "U31", "row": "18", "first_seat": "1", "quantity": 2,
+            "payout": {"unit_amount": 80.0, "total_amount": 160.0, "currency": "EUR"}, "created_at": "2026-12-08T10:00:00Z"}
+    pages = [{"object": "list", "data": [sale, dict(sale, id="t-1", mode="test")], "has_more": False, "next_cursor": None}]
+    monkeypatch.setattr(seatiks, "key", lambda: "stk_live_x")
+    monkeypatch.setattr(seatiks, "_get", lambda path, k, params=None: pages[0])
+    assert seatiks.sync()["new"] == 1
+    with db.get() as c:
+        e = c.execute("SELECT * FROM expenses WHERE message_id='<buy1@x>'").fetchone()
+        assert e["resale_price"] == 160.0 and e["resale_platform"] == "Seatiks"
+    assert seatiks.sync()["same"] == 1  # relu : pas de doublon
+    pages[0] = dict(pages[0], data=[dict(sale, status="cancelled", cancelled_at="2026-12-09T10:00:00Z")])
+    assert seatiks.sync()["cancelled"] == 1
+    with db.get() as c:
+        assert c.execute("SELECT resale_price FROM expenses WHERE message_id='<buy1@x>'").fetchone()[0] is None

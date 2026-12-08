@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import alerts, compta, config, crypto, db, extract, imap_sync, sales, seats as seats_mod
+from . import alerts, compta, seatiks, config, crypto, db, extract, imap_sync, sales, seats as seats_mod
 
 BASE = Path(__file__).parent
 PRESETS = {
@@ -135,6 +135,10 @@ def _background(fn, *args):
 
 
 def _alerts():
+    try:
+        seatiks.sync()
+    except Exception as e:
+        print(f"[seatiks] {e}")
     try:
         alerts.run()
     except Exception as e:
@@ -659,7 +663,29 @@ def settings(request: Request, error: str | None = None, msg: str | None = None,
     return render(request, "settings.html", dict(rows=rows, presets=PRESETS, error=error, msg=msg, tab=tab,
                                                  claude_model=config.CLAUDE_MODEL, interval=config.SYNC_INTERVAL_MIN,
                                                  custom_pw=bool(db.get_setting("password_hash")),
-                                                 webhook=bool(alerts.webhook()), alerts_error=db.get_setting("alerts_error")))
+                                                 webhook=bool(alerts.webhook()), alerts_error=db.get_setting("alerts_error"),
+                                                 seatiks_key=bool(seatiks.key()), seatiks_status=db.get_setting("seatiks_status"),
+                                                 seatiks_last=db.get_setting("seatiks_last")))
+
+
+@app.post("/reglages/seatiks")
+def seatiks_save(request: Request, cle: str = Form(""), action: str = Form("save")):
+    if action == "remove":
+        seatiks.set_key(None)
+        return RedirectResponse("/reglages?tab=seatiks&msg=" + quote("Clé Seatiks supprimée."), status_code=303)
+    k = cle.strip() or seatiks.key()
+    if not k:
+        return settings(request, error="Colle ta clé API Seatiks (stk_live_…).", tab="seatiks")
+    if not k.startswith(("stk_live_", "stk_test_")):
+        return settings(request, error="Une clé Seatiks commence par stk_live_ (ou stk_test_ pour le bac à sable).", tab="seatiks")
+    try:
+        info = seatiks.test(k)
+    except Exception as e:
+        return settings(request, error=f"Seatiks refuse la clé : {e}", tab="seatiks")
+    if cle.strip():
+        seatiks.set_key(k)
+    _background(lambda: None)  # relève les ventes tout de suite, puis envoie les alertes
+    return RedirectResponse("/reglages?tab=seatiks&msg=" + quote(f"Clé valide ({info}). Relève des ventes lancée."), status_code=303)
 
 
 @app.post("/reglages/alertes")
