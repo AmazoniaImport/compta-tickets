@@ -27,7 +27,7 @@
   </div>
   {% if rows %}<div class="table-wrap"><table>
     <thead><tr><th style="width:28px"><input type="checkbox" onclick="toggleAll(this)" style="min-height:auto;width:auto"></th>
-      <th>Date</th><th>Fournisseur</th><th class="hide-m">Catégorie</th><th class="hide-m">Compte mail</th><th class="n hide-m">HT</th><th class="n hide-m">TVA</th><th class="n">TTC</th><th>Statut</th></tr></thead>
+      <th>Date</th><th>Fournisseur</th><th class="hide-m">Catégorie</th><th class="hide-m">Compte mail</th><th class="n hide-m">HT</th><th class="n hide-m">TVA</th><th class="n">TTC</th><th class="hide-s">Statut</th></tr></thead>
     <tbody>{% for r in rows %}<tr class="{{ r.status }}">
       <td><input type="checkbox" name="ids" value="{{ r.id }}" onchange="updateBulk()" style="min-height:auto;width:auto"></td>
       <td style="white-space:nowrap">{{ r.date|fdate or '?' }}</td>
@@ -36,7 +36,7 @@
       <td class="hide-m"><span class="pill">{{ r.category }}</span></td>
       <td class="hide-m cell-sub">{{ r.email_to|addr }}{% if master(r.account_id) and master(r.account_id) != r.email_to|addr %}<br><span class="muted small">boîte : {{ master(r.account_id) }}</span>{% endif %}</td>
       <td class="n hide-m">{{ r.amount_ht|eur }}</td><td class="n hide-m">{{ r.vat|eur }}</td><td class="n"><b>{{ r.amount_ttc|eur }}</b></td>
-      <td><span class="pill {{ r.status }}">{{ STATUS_LABELS[r.status] }}</span></td></tr>{% endfor %}</tbody>
+      <td class="hide-s"><span class="pill {{ r.status }}">{{ STATUS_LABELS[r.status] }}</span></td></tr>{% endfor %}</tbody>
   </table></div>
   {% else %}<div class="empty">{{ icon('inbox') }}<div>Aucune dépense ici. Ajoute une boîte mail dans <a href="/reglages">Réglages</a>, ou un ticket à la main.</div></div>{% endif %}
 </form>

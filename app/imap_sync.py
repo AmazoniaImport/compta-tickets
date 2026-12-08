@@ -171,6 +171,8 @@ def process_message(conn, account_id: int, m: dict, force_category: str | None =
     created = 0
     for text, att, fdata, ftype in sources:
         data = extract.extract(text, m["subject"], m["from"], m["date"], fdata, ftype)
+        if data.get("amount_ttc") is not None and abs(data["amount_ttc"]) > 50_000:
+            data["amount_ttc"] = data["amount_ht"] = data["vat"] = None  # montant absurde (n° de téléphone, référence…)
         if force_category:
             data["category"] = force_category
         else:
@@ -281,7 +283,7 @@ NOISE = re.compile(r"welcome to|bienvenue|calendrier de l|newsletter|password|mo
                    r"mis(es)? en vente|offre|promo|-\d+ ?%|newsletter|verify|v[ée]rifi", re.I)
 
 
-BANK_SENDER = re.compile(r"soci[ée]t[ée]\s*g[ée]n[ée]rale|societegenerale|[@.]sg\.fr|particuliers\.sg|^\W*sg\W|\bsg\s*(?:<|$)|"
+BANK_SENDER = re.compile(r"soci[ée]t[ée]\s*g[ée]n[ée]rale|societegenerale|socgen|[@.]sg\.fr|particuliers\.sg|^\W*sg\W|\bsg\s*(?:<|$)|"
                          r"bnp\s*paribas|bnpparibas|cr[ée]dit\s*agricole|credit-agricole|\blcl\b|boursorama|boursobank|revolut|"
                          r"\bqonto\b|\bshine\b|\bn26\b|caisse\s*d.?[ée]pargne|caisse-epargne|banque\s*populaire|banquepopulaire|"
                          r"banque\s*postale|labanquepostale|\bhsbc\b|\bwise\.com|\blydia\b|sumeria|fortuneo|hello\s*bank|monabanq|"

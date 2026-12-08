@@ -44,7 +44,7 @@ h2 { font-size: 15px; font-weight: 600; margin: 0 0 12px; }
 .small { font-size: 12.5px; }
 
 /* ---------- Layout ---------- */
-.shell { display: grid; grid-template-columns: 232px 1fr; min-height: 100vh; }
+.shell { display: grid; grid-template-columns: 232px minmax(0, 1fr); min-height: 100vh; }
 .side { align-self: start; position: sticky; top: 0; height: 100vh; padding: 20px 14px; border-right: 1px solid var(--line);
   background: var(--surface); display: flex; flex-direction: column; gap: 4px; }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; padding: 4px 10px 18px; color: var(--text); }
@@ -61,7 +61,7 @@ h2 { font-size: 15px; font-weight: 600; margin: 0 0 12px; }
 .tabbar { display: none; }
 
 @media (max-width: 860px) {
-  .shell { grid-template-columns: 1fr; }
+  .shell { grid-template-columns: minmax(0, 1fr); }
   .side { display: none; }
   .main { padding: 18px 14px calc(86px + env(safe-area-inset-bottom)); }
   .tabbar { display: flex; position: fixed; bottom: 0; left: 0; right: 0; z-index: 20; background: var(--surface);
@@ -206,7 +206,7 @@ tfoot td { font-weight: 650; border-bottom: 0; }
 @keyframes spin { to { transform: rotate(360deg); } }
 [hidden] { display: none !important; }
 @media (max-width: 860px) {
-  .g-kpi { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .g-kpi { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
   .kpi { padding: 14px; }
   .kpi .value { font-size: 20px; }
   .kpi .foot .delta + * { display: block; }
@@ -218,3 +218,40 @@ tfoot td { font-weight: 650; border-bottom: 0; }
 .seats-table input { min-height: 32px; padding: 5px 8px; min-width: 64px; font-size: 13px; }
 .seats-table td:first-child input { min-width: 120px; }
 .seats-table tbody tr:hover td { background: none; }
+
+/* ---------- Adaptation à l'écran ---------- */
+/* Grands écrans : plus de largeur utile et tout un peu plus grand pour rester lisible */
+@media (min-width: 1600px) { .main { max-width: 1560px; } }
+@media (min-width: 1900px) { html { zoom: 1.12; } }
+@media (min-width: 2400px) { html { zoom: 1.3; } .main { max-width: 1700px; } }
+/* Tablette : barre latérale plus étroite */
+@media (min-width: 861px) and (max-width: 1100px) {
+  .shell { grid-template-columns: 200px minmax(0, 1fr); }
+  .main { padding: 22px 20px 50px; }
+}
+/* Téléphone */
+@media (max-width: 860px) {
+  .head > div:last-child { width: 100%; }
+  .head .btn { height: 34px; padding: 0 11px; font-size: 13.5px; }
+  .card { padding: 14px; }
+  .table-wrap { margin: 0 -14px; padding: 0 14px; }
+  .cell-sub { max-width: 62vw; }
+  .seg { overflow-x: auto; max-width: 100%; }
+  th, td { padding: 9px 7px; }
+}
+@media (max-width: 420px) {
+  .kpi .value { font-size: 18px; }
+  .seat { font-size: 11px; padding: 2px 6px; }
+}
+/* Tableau des billets en fiches sur téléphone */
+@media (max-width: 600px) {
+  .stack-m thead { display: none; }
+  .stack-m tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 10px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  .stack-m td { border: 0; padding: 0; text-align: left !important; }
+  .stack-m td:first-child { grid-column: 1 / -1; margin-bottom: 4px; }
+  .stack-m td.hide-m { display: none; }
+  .stack-m td[data-label]::before { content: attr(data-label); display: block; font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-3); }
+  .stack-m td:empty, .stack-m td[data-label="Marge"]:not(:has(b)) { display: none; }
+  .stack-m tbody tr:hover td { background: none; }
+}
+@media (max-width: 600px) { .hide-s { display: none; } .cell-sub { max-width: 34vw; } th, td { padding: 9px 5px; } .stack-m .cell-sub { max-width: 84vw; } }
