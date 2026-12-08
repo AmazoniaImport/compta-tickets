@@ -255,3 +255,6 @@ tfoot td { font-weight: 650; border-bottom: 0; }
   .stack-m tbody tr:hover td { background: none; }
 }
 @media (max-width: 600px) { .hide-s { display: none; } .cell-sub { max-width: 34vw; } th, td { padding: 9px 5px; } .stack-m .cell-sub { max-width: 84vw; } }
+.show-m { display: none !important; }
+@media (max-width: 860px) { .show-m { display: inline-flex !important; } }
+.btn.small { height: 30px; padding: 0 10px; font-size: 12.5px; }
