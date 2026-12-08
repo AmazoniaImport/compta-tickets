@@ -32,6 +32,11 @@ PERIODS = {
 }
 
 
+# Stock = billets validés, pas encore revendus, dont le concert n'est pas passé
+STOCK_WHERE = """status='valide' AND category='Billetterie' AND resale_price IS NULL AND sold_at IS NULL
+                 AND (event_date IS NULL OR event_date >= ?)"""
+
+
 def period_bounds(period: str, today: date | None = None) -> tuple[str | None, str | None]:
     t = today or date.today()
     if period == "mois":
@@ -128,11 +133,10 @@ def dashboard(conn, period: str) -> dict:
         """SELECT id, event_name, event_date, quantity, amount_ttc, resale_price, sold_at, vendor FROM expenses
            WHERE status!='ignore' AND event_date >= ? ORDER BY event_date LIMIT 8""", (date.today().isoformat(),))]
     to_check = conn.execute("SELECT COUNT(*) FROM expenses WHERE status='a_valider'").fetchone()[0]
-    stock = conn.execute("""SELECT COUNT(*), COALESCE(SUM(amount_ttc),0) FROM expenses WHERE status!='ignore'
-                            AND category='Billetterie' AND resale_price IS NULL AND sold_at IS NULL
-                            AND (event_date IS NULL OR event_date >= ?)""", (date.today().isoformat(),)).fetchone()
+    stock = conn.execute(f"""SELECT COUNT(*), COALESCE(SUM(amount_ttc),0), COALESCE(SUM(quantity),0) FROM expenses WHERE {STOCK_WHERE}""",
+                         (date.today().isoformat(),)).fetchone()
     return dict(start=start, end=end, kpi=cur, prev=prev, monthly=monthly, cats=cats, vendors=vendors,
-                upcoming=upcoming, to_check=to_check, stock_n=stock[0], stock_val=stock[1])
+                upcoming=upcoming, to_check=to_check, stock_n=stock[0], stock_val=stock[1], stock_billets=stock[2])
 
 
 def vat_report(conn, year: int, by: str = "trimestre") -> list[dict]:

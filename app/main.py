@@ -571,6 +571,7 @@ def tickets(request: Request, vue: str = "a_venir"):
     today = date.today().isoformat()
     cond = {
         "a_venir": "(event_date IS NULL OR event_date >= ?)",
+        "stock": compta.STOCK_WHERE.replace("category='Billetterie' AND ", ""),
         "invendus": "resale_price IS NULL AND (event_date IS NULL OR event_date >= ?)",
         "vendus": "resale_price IS NOT NULL AND ? IS NOT NULL",
         "passes": "event_date < ?",
@@ -584,8 +585,10 @@ def tickets(request: Request, vue: str = "a_venir"):
                          SUM(CASE WHEN resale_price IS NOT NULL THEN 1 ELSE 0 END) vendus,
                          COALESCE(SUM(CASE WHEN resale_price IS NOT NULL THEN amount_ttc END),0) cout_vendus
                          FROM expenses WHERE status!='ignore' AND category='Billetterie'""").fetchone()
+        stock = c.execute(f"SELECT COUNT(*) n, COALESCE(SUM(quantity),0) billets, COALESCE(SUM(amount_ttc),0) val FROM expenses WHERE {compta.STOCK_WHERE}",
+                          (today,)).fetchone()
     roi = (s["marge"] / s["cout_vendus"] * 100) if s["cout_vendus"] else None
-    return render(request, "tickets.html", dict(rows=rows, s=s, roi=roi, vue=vue, today=today, margin=compta.margin,
+    return render(request, "tickets.html", dict(rows=rows, s=s, stock=stock, roi=roi, vue=vue, today=today, margin=compta.margin,
                                                 last_reextract=db.get_setting("last_reextract"),
                                                 syncing=_sync_lock.locked()))
 
