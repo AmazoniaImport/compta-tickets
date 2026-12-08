@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import compta, config, crypto, db, extract, imap_sync, seats as seats_mod
+from . import alerts, compta, config, crypto, db, extract, imap_sync, sales, seats as seats_mod
 
 BASE = Path(__file__).parent
 PRESETS = {
@@ -130,7 +130,15 @@ def _background(fn, *args):
                 fn(*args)
             except Exception as e:
                 print(f"[sync] {e}")
+            _alerts()
     threading.Thread(target=run, daemon=True).start()
+
+
+def _alerts():
+    try:
+        alerts.run()
+    except Exception as e:
+        print(f"[alertes] {e}")
 
 
 def startup():
@@ -144,6 +152,7 @@ def startup():
                         imap_sync.sync_all()
                     except Exception as e:
                         print(f"[sync] {e}")
+                    _alerts()
         threading.Thread(target=loop, daemon=True).start()
 
 
@@ -533,6 +542,30 @@ def scanner_rules_clear():
 
 # ---------- Billets ----------
 
+@app.get("/ventes", response_class=HTMLResponse)
+def sales_page(request: Request):
+    with db.get() as c:
+        rows = c.execute("""SELECT s.*, e.event_name e_name, e.event_date e_date FROM sales s
+                            LEFT JOIN expenses e ON e.id=s.expense_id ORDER BY s.expense_id IS NOT NULL, s.sold_at DESC""").fetchall()
+        tickets = c.execute("""SELECT id, event_name, event_date, quantity, email_subject FROM expenses
+                               WHERE category='Billetterie' AND status!='ignore' ORDER BY COALESCE(event_date,'9999')""").fetchall()
+    return render(request, "sales.html", dict(rows=rows, tickets=tickets, nav="tickets"))
+
+
+@app.post("/ventes/{sid}/lier")
+def sale_link(sid: int, expense_id: str = Form("")):
+    with db.get() as c:
+        sales.link(c, sid, int(expense_id) if expense_id else None)
+    return RedirectResponse("/ventes", status_code=303)
+
+
+@app.post("/ventes/{sid}/supprimer")
+def sale_delete(sid: int):
+    with db.get() as c:
+        sales.delete(c, sid)
+    return RedirectResponse("/ventes", status_code=303)
+
+
 @app.get("/billets", response_class=HTMLResponse)
 def tickets(request: Request, vue: str = "a_venir"):
     today = date.today().isoformat()
@@ -622,7 +655,29 @@ def settings(request: Request, error: str | None = None, msg: str | None = None,
         rows = c.execute("SELECT a.*, (SELECT COUNT(*) FROM expenses e WHERE e.account_id=a.id) n FROM accounts a").fetchall()
     return render(request, "settings.html", dict(rows=rows, presets=PRESETS, error=error, msg=msg, tab=tab,
                                                  claude_model=config.CLAUDE_MODEL, interval=config.SYNC_INTERVAL_MIN,
-                                                 custom_pw=bool(db.get_setting("password_hash"))))
+                                                 custom_pw=bool(db.get_setting("password_hash")),
+                                                 webhook=bool(alerts.webhook()), alerts_error=db.get_setting("alerts_error")))
+
+
+@app.post("/reglages/alertes")
+def alerts_save(request: Request, webhook: str = Form(""), action: str = Form("save")):
+    url = webhook.strip()
+    if action == "remove":
+        alerts.set_webhook(None)
+        return RedirectResponse("/reglages?tab=alertes&msg=" + quote("Alertes Discord désactivées."), status_code=303)
+    if url:
+        if not alerts.WEBHOOK_RE.match(url):
+            return settings(request, error="Ce n'est pas une adresse de webhook Discord (https://discord.com/api/webhooks/…).", tab="alertes")
+        alerts.set_webhook(url)
+    url = alerts.webhook()
+    if not url:
+        return settings(request, error="Collez l'adresse du webhook Discord.", tab="alertes")
+    if action == "test" or webhook.strip():
+        err = alerts.post(url, "✅ Les alertes de Compta tickets arrivent bien ici.")
+        if err:
+            return settings(request, error=f"Discord a refusé le message : {err}", tab="alertes")
+    _background(lambda: None)  # envoie les alertes en attente
+    return RedirectResponse("/reglages?tab=alertes&msg=" + quote("Webhook enregistré, message de test envoyé sur Discord."), status_code=303)
 
 
 @app.post("/reglages/boites")

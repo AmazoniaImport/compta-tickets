@@ -1,0 +1,22 @@
+{% extends "base.html" %}{% block body %}
+<div class="head"><div><h1>Ventes</h1><div class="sub">Lues automatiquement dans les e-mails des plateformes de revente</div></div>
+  <a class="btn sec" href="/billets">{{ icon('ticket') }}Billets</a></div>
+<div class="card">
+  {% if rows %}<div class="table-wrap"><table>
+    <thead><tr><th>Vente</th><th>Concert</th><th class="n">Billets</th><th class="n">Montant</th><th>Billet acheté</th><th></th></tr></thead>
+    <tbody>{% for r in rows %}<tr>
+      <td><div class="cell-main">{{ r.event_name or r.email_subject or '?' }}</div><div class="cell-sub">{{ r.platform or '' }}{% if r.order_no %} · n° {{ r.order_no }}{% endif %} · vendu le {{ r.sold_at|fdate }}</div>
+        {% set sl = r.seats|seats %}{% if sl %}<div class="seat-chips">{% for st in sl %}<span class="seat">{{ st|seat_label }}</span>{% endfor %}</div>{% endif %}</td>
+      <td style="white-space:nowrap">{{ r.event_date|fdate if r.event_date else '?' }}</td>
+      <td class="n">{{ r.quantity or '' }}</td>
+      <td class="n">{{ r.total|eur }}{% if r.total_orig %}<br><span class="muted small">{{ r.total_orig }} {{ r.currency }}</span>{% endif %}</td>
+      <td><form method="post" action="/ventes/{{ r.id }}/lier" style="display:flex;gap:6px">
+        <select name="expense_id" onchange="this.form.submit()" style="max-width:260px">
+          <option value="">{{ '⚠️ À lier…' if not r.expense_id else '— aucun —' }}</option>
+          {% for t in tickets %}<option value="{{ t.id }}" {{ 'selected' if t.id == r.expense_id }}>{{ (t.event_name|event or t.email_subject or '?')[:50] }}{% if t.event_date %} · {{ t.event_date|fdate }}{% endif %}{% if t.quantity %} · {{ t.quantity }} bil.{% endif %}</option>{% endfor %}
+        </select></form></td>
+      <td><form method="post" action="/ventes/{{ r.id }}/supprimer" onsubmit="return confirm('Supprimer cette vente ?')"><button class="btn sec small" title="Supprimer">✕</button></form></td>
+    </tr>{% endfor %}</tbody></table></div>
+  {% else %}<div class="empty">{{ icon('ticket') }}<div>Aucune vente lue pour l'instant. Elles arrivent ici dès qu'un e-mail de vente (viagogo, StubHub, Seatiks…) est relevé.</div></div>{% endif %}
+</div>
+{% endblock %}

@@ -10,7 +10,7 @@ from email.header import decode_header, make_header
 from email.utils import parsedate_to_datetime
 from html import unescape
 
-from . import config, crypto, db, extract
+from . import config, crypto, db, extract, sales
 
 MAX_PER_SYNC = 300
 
@@ -131,6 +131,15 @@ def process_message(conn, account_id: int, m: dict, force_category: str | None =
         if not explicit:
             return 0  # effacé par Math : la relève automatique ne le réimporte pas
         conn.execute("DELETE FROM deleted_messages WHERE account_id=? AND message_id=?", (account_id, m["message_id"]))
+    # E-mails de revente : jamais une dépense d'achat
+    kind = extract.mail_kind(m["subject"], m["body"])
+    if kind == "sale":
+        sales.record(conn, account_id, m)
+        return 0
+    if kind == "listing":
+        return 0
+    if kind == "ready" and sales.mark_ready(conn, m):
+        return 0  # billets disponibles pour une commande déjà enregistrée
     names = [a["name"] for a in m["attachments"]]
     if force_category is None and matches_rules(m["subject"], subject_rules()):
         force_category = "Billetterie"

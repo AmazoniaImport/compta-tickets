@@ -3,7 +3,7 @@
 {% if error %}<div class="alert err">{{ icon('alert') }}<div>{{ error }}</div></div>{% endif %}
 {% if msg %}<div class="alert ok">{{ icon('check') }}<div>{{ msg }}</div></div>{% endif %}
 <div class="tabs">
-  {% for k, l in [('boites','Boîtes mail'),('apparence','Apparence'),('app','Application mobile'),('ia','IA'),('securite','Sécurité')] %}<a href="/reglages?tab={{ k }}" class="{{ 'on' if tab==k }}">{{ l }}</a>{% endfor %}
+  {% for k, l in [('boites','Boîtes mail'),('apparence','Apparence'),('app','Application mobile'),('ia','IA'),('alertes','Alertes Discord'),('securite','Sécurité')] %}<a href="/reglages?tab={{ k }}" class="{{ 'on' if tab==k }}">{{ l }}</a>{% endfor %}
 </div>
 
 {% if tab == 'boites' %}
@@ -95,6 +95,24 @@ p.onchange();
   {% if use_claude %}<div class="alert ok">{{ icon('check') }}<div>Activée, modèle <b>{{ claude_model }}</b>. Les e-mails d'achat détectés, les PDF scannés et les photos sont lus par Claude.</div></div>
   {% else %}<div class="alert warn">{{ icon('alert') }}<div>Désactivée : seules les règles automatiques sont utilisées. Les photos et PDF scannés ne sont pas lus.</div></div>
   <p class="muted">Pour l'activer : crée une clé sur console.anthropic.com, ajoute <code>ANTHROPIC_API_KEY=…</code> dans le fichier <code>.env</code> sur le serveur, puis redémarre l'app (<code>docker compose -f docker-compose.no-caddy.yml up -d</code>). Pour réduire le coût, ajoute aussi <code>CLAUDE_MODEL=claude-haiku-5-5</code>.</p>{% endif %}
+</div>
+
+{% elif tab == 'alertes' %}
+<div class="card" style="max-width:640px">
+  <h2>Alertes Discord</h2>
+  {% if webhook %}<div class="alert ok">{{ icon('check') }}<div>Webhook actif. Les alertes partent après chaque relève des boîtes mail.</div></div>{% endif %}
+  {% if alerts_error %}<div class="alert err">{{ icon('alert') }}<div>Dernier envoi refusé : {{ alerts_error }}</div></div>{% endif %}
+  <p class="muted">Sur Discord : paramètres du salon › Intégrations › Webhooks › Nouveau webhook › « Copier l'URL du webhook », puis colle-la ici.</p>
+  <form method="post" action="/reglages/alertes">
+    <label>URL du webhook<input type="url" name="webhook" placeholder="{{ 'Déjà enregistrée (colle une nouvelle URL pour la remplacer)' if webhook else 'https://discord.com/api/webhooks/…' }}" autocomplete="off"></label><br>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="btn" name="action" value="save">Enregistrer</button>
+      {% if webhook %}<button class="btn sec" name="action" value="test">Envoyer un test</button>
+      <button class="btn sec" name="action" value="remove" onclick="return confirm('Désactiver les alertes Discord ?')">Désactiver</button>{% endif %}
+    </div>
+  </form>
+  <p class="muted small">Tu reçois : 💰 chaque vente lue dans un e-mail (viagogo, StubHub, Seatiks…), 🎟️ billets disponibles au téléchargement,
+    🟠 billets invendus à J-30, 🔴 à J-7, ❌ concert passé sans vente. Chaque alerte n'est envoyée qu'une fois.</p>
 </div>
 
 {% elif tab == 'securite' %}

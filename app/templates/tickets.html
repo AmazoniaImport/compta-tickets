@@ -12,7 +12,7 @@
 </div>
 <div class="card">
   <div class="card-head"><div class="seg">
-    {% for k, l in [('a_venir','À venir'),('invendus','Invendus'),('vendus','Revendus'),('passes','Passés')] %}<a href="/billets?vue={{ k }}" class="{{ 'on' if vue==k }}">{{ l }}</a>{% endfor %}
+    {% for k, l in [('a_venir','À venir'),('invendus','Invendus'),('vendus','Revendus'),('passes','Passés')] %}<a href="/billets?vue={{ k }}" class="{{ 'on' if vue==k }}">{{ l }}</a>{% endfor %}<a href="/ventes">Ventes</a>
   </div></div>
   {% if rows %}<div class="table-wrap"><table>
     <thead><tr><th>Événement</th><th>Date</th><th class="n">Billets</th><th class="n">Coût</th><th class="n hide-m">Revente</th><th class="n">Marge</th><th class="hide-m">Compte</th></tr></thead>

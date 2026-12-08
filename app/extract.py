@@ -162,6 +162,111 @@ def _order_from_subject(subject):
     return m.group(1) if m else None
 
 
+SALE_RE = re.compile(r"(?:vos|tes|your)\s+(?:billets?|places?|tickets?)\s+(?:ont|a|have|has)\s+(?:[ée]t[ée]\s+)?(?:been\s+)?(?:vendu|sold)|"
+                     r"billets?\s+vendus?|tickets?\s+sold|vente\s+(?:confirm[ée]e|r[ée]alis[ée]e)|you(?:'ve| have)\s+sold|"
+                     r"f[ée]licitations.{0,40}vendu|confirm[ée]\s+(?:votre|ta)\s+vente|vente\s+de\s+(?:vos\s+)?billets?\s+confirm|"
+                     r"(?:sale|order)\s+confirmed.{0,40}sold|you\s+sold", re.I)
+READY_RE = re.compile(r"billets?\s+(?:d[ée]finitifs?\s+)?(?:sont\s+|est\s+)?disponibles?|billets?\b[^.\n|]{0,60}\b(?:est|sont)\s+disponibles?|vos\s+e-?billets\s+sont\s+pr[êe]ts|"
+                      r"(?:your\s+)?(?:e-?|mobile\s+)?tickets?\s+(?:are|is)\s+(?:now\s+)?(?:ready|available)|"
+                      r"t[ée]l[ée]charge[rz]?\s+(?:vos|tes)\s+billets|m-?tickets?\s+(?:sont\s+)?disponibles?", re.I)
+LISTING_RE = re.compile(r"mis(?:es)?\s+en\s+vente|(?:listing|annonce)\s+(?:is\s+)?(?:live|en\s+ligne|publi[ée]e)|"
+                        r"your\s+tickets?\s+(?:are|is)\s+(?:now\s+)?listed|livr[ée]s?\s+pour\s+la\s+commande|tickets?\s+delivered", re.I)
+
+
+def mail_kind(subject: str, body: str = "") -> Optional[str]:
+    """« sale » (billets vendus), « ready » (billets à télécharger), « listing » (mise en vente / livraison
+    à l'acheteur) ou None (achat ou autre). Basé sur le sujet d'abord, puis le début du texte."""
+    for txt in (subject or "", (body or "")[:600]):
+        if SALE_RE.search(txt):
+            return "sale"
+        if LISTING_RE.search(txt):
+            return "listing"
+        if READY_RE.search(txt):
+            return "ready"
+    return None
+
+
+SALE_PLATFORMS = [("viagogo", "viagogo"), ("stubhub", "StubHub"), ("seatiks", "Seatiks"), ("ticketswap", "TicketSwap"),
+                  ("fanpass", "Fanpass"), ("ticombo", "Ticombo"), ("tixstock", "Tixstock"), ("lysted", "Lysted"),
+                  ("xs2event", "XS2Event"), ("gigsberg", "Gigsberg")]
+
+
+def _labeled(text, labels, pat=r"([^\n|]+)"):
+    for lab in labels:
+        m = re.search(r"(?im)^\s*" + lab + r"\s*[:：]\s*" + pat, text)
+        if m:
+            return m.group(1).strip()
+    return None
+
+
+def parse_long_date(s: str) -> Optional[str]:
+    """« vendredi, décembre 11, 2026 », « 11 décembre 2026 », « Friday, December 11, 2026 », « 11/12/2026 »."""
+    if not s:
+        return None
+    t = _norm(s)
+    months = dict(MONTHS_FR, **{"january": 1, "february": 2, "march": 3, "april": 4, "june": 6, "july": 7,
+                                "august": 8, "september": 9, "october": 10, "november": 11, "december": 12,
+                                "janv": 1, "févr": 2, "fevr": 2, "avr": 4, "juil": 7, "sept": 9, "déc": 12})
+    mn = r"(" + "|".join(sorted(map(re.escape, months), key=len, reverse=True)) + r")\.?"
+    for pat, order in ((mn + r"\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})", "mdy"), (r"(\d{1,2})(?:er)?\s+" + mn + r",?\s+(\d{4})", "dmy")):
+        m = re.search(pat, t)
+        if m:
+            a, b, y = m.groups()
+            mo, d = (months[a], int(b)) if order == "mdy" else (months[b], int(a))
+            try:
+                return date(int(y), mo, d).isoformat()
+            except ValueError:
+                return None
+    return find_date(s)
+
+
+def extract_sale(text: str, subject: str = "", sender: str = "", email_date: Optional[str] = None) -> dict:
+    """Lit un e-mail de vente (viagogo, StubHub, Seatiks…) : plateforme, n° de commande, événement, date,
+    places vendues, quantité, prix par billet et montant total (ce que Math touche)."""
+    t = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    low = _norm(sender + " " + subject + " " + t[:3000])
+    platform = next((label for k, label in SALE_PLATFORMS if k in low), None) or vendor_from_sender(sender)
+    order = _labeled(t, [r"num[ée]ro\s+de\s+(?:commande|vente)", r"n°\s*(?:de\s+)?(?:commande|vente)", r"order\s+(?:number|id|no\.?)",
+                         r"sale\s+(?:number|id)", r"r[ée]f[ée]rence(?:\s+de\s+(?:la\s+)?commande)?"], r"#?\s*([A-Z0-9-]{4,})")
+    event = _labeled(t, [r"[ée]v[ée]nement", r"event", r"match", r"spectacle"])
+    if not event:
+        m = re.search(r"(?:vente de billets pour|billets? pour|tickets? for)\s+(.+?)(?:\s+(?:a|ont|has|have)\s+|[.!\n]|$)", t, re.I)
+        event = m.group(1).strip() if m else None
+    venue = _labeled(t, [r"lieu", r"venue", r"salle", r"stade"])
+    date_s = _labeled(t, [r"date(?:\s+de\s+l'[ée]v[ée]nement)?", r"event\s+date"])
+    event_date = parse_long_date(date_s) if date_s else None
+    qty = _labeled(t, [r"nombre\s+de\s+billets", r"quantit[ée]", r"(?:number\s+of\s+)?tickets?", r"qty"], r"(\d{1,3})")
+    each = _labeled(t, [r"prix\s+(?:par|du|unitaire\s+du)\s+billet", r"price\s+per\s+ticket", r"prix\s+unitaire"], AMOUNT)
+    total = _labeled(t, [r"montant\s+total", r"total\s+(?:de\s+la\s+vente|[àa]\s+recevoir|payout)", r"(?:you\s+will\s+receive|vous\s+recevrez)",
+                         r"total(?:\s+amount)?", r"montant(?:\s+net)?"], AMOUNT)
+    seats_line = _labeled(t, [r"billets", r"tickets", r"places", r"si[èe]ges?", r"seats?"])
+    seats = []
+    if seats_line:
+        m = re.search(r"(?:bloc|block|section|sect\.?|tribune)\s*([\w-]+)", seats_line, re.I)
+        r = re.search(r"(?:rang|row)\s*([\w-]+)", seats_line, re.I)
+        sts = re.search(r"(?:si[èe]ges?|seats?|places?)\s*([\d, -]+\d)", seats_line, re.I)
+        if m or r:
+            seats = [{k: v for k, v in (("bloc", m.group(1) if m else None), ("rang", r.group(1) if r else None),
+                                        ("place", sts.group(1).strip() if sts else None)) if v}]
+        if not qty:
+            mq = re.search(r"\((\d{1,3})\s*(?:billets?|tickets?)\)", seats_line, re.I)
+            qty = mq.group(1) if mq else None
+    qty = int(qty) if qty else None
+    each_v = parse_amount(each) if each else None
+    total_v = parse_amount(total) if total else None
+    if total_v is None and each_v is not None and qty:
+        total_v = round(each_v * qty, 2)
+    cur = detect_currency(t)
+    res = {"platform": platform, "order": order, "event_name": short_event(event) if event else None, "venue": venue,
+           "event_date": event_date, "quantity": qty, "seats": seats, "price_each": each_v, "total": total_v,
+           "currency": cur, "sold_at": (email_date or "")[:10] or None}
+    if cur != "EUR" and total_v is not None:
+        rate, _exact = fx.rate_to_eur(cur, res["sold_at"])
+        if rate:
+            res["total_orig"], res["total"] = total_v, round(total_v * rate, 2)
+    return res
+
+
 def short_event(name):
     """« AMERICAN EXPRESS PRESENTS BST HYDE PARK - CELINE DION » -> « Celine Dion BST Hyde Park »."""
     if not name:
@@ -235,6 +340,8 @@ def extract_rules(text: str, subject: str = "", sender: str = "", email_date: Op
         event = me.group(1).strip()
     if not event:
         for pat in [r"your (.+?) ticket confirmation", r"your tickets? for (.+)", r"vos billets pour (.+)",
+                    r"order confirmation\s*:\s*(.+)", r"^(.+?)\s*:\s*confirmation de (?:commande|r[ée]servation)",
+                    r"^(?:fwd?:\s*)?(.+?)\s+-\s+(?:booking|order) confirmation", r"confirmation de commande\s*[:-]\s*(.+)",
                     r"billets? (?:pour|de) (.+?)(?: - confirmation|$)", r"(?:tickets?|billets?) confirmation[ :-]+(.+)"]:
             ms = re.search(pat, subject or "", re.I)
             if ms and 3 <= len(ms.group(1).strip()) <= 120:
@@ -259,6 +366,8 @@ def extract_rules(text: str, subject: str = "", sender: str = "", email_date: Op
     purchase_date = find_date(full.replace(md.group(0), " ") if md else full)
     if not purchase_date or (email_date and purchase_date > email_date):
         purchase_date = email_date or purchase_date
+    if event and (len(re.findall(r"[A-Za-zÀ-ÿ]", event)) < 3 or re.search(r"\b(refund|rembours|conditions|terms)\b", event, re.I)):
+        event = None  # bout de texte sans nom d'événement (« ** , - », phrase des CGV…)
     seat_list = seats_mod.extract_seats(full)
     # Ticketmaster.fr (PDF « Billet n°1, n°2… ») : « ARTISTE - SALLE - VILLE », puis la date, puis la catégorie
     n_billets = len(set(re.findall(r"(?im)^\s*billet\s*n[°o]\s*(\d{1,3})\b", full)))

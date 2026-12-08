@@ -56,6 +56,32 @@ CREATE TABLE IF NOT EXISTS deleted_messages (
     PRIMARY KEY (account_id, message_id)
 );
 
+CREATE TABLE IF NOT EXISTS sales (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account_id INTEGER,
+    message_id TEXT,
+    platform TEXT,
+    order_no TEXT,
+    event_name TEXT,
+    event_date TEXT,
+    venue TEXT,
+    quantity INTEGER,
+    seats TEXT,
+    price_each REAL,
+    total REAL,
+    currency TEXT,
+    total_orig REAL,
+    sold_at TEXT,
+    email_subject TEXT,
+    expense_id INTEGER,
+    created_at TEXT DEFAULT (datetime('now')),
+    UNIQUE(account_id, message_id)
+);
+CREATE TABLE IF NOT EXISTS alerts_sent (
+    key TEXT PRIMARY KEY,
+    sent_at TEXT DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -92,6 +118,7 @@ MIGRATIONS = [
     "ALTER TABLE expenses ADD COLUMN seats TEXT",
     "ALTER TABLE expenses ADD COLUMN amount_orig REAL",
     "ALTER TABLE expenses ADD COLUMN fx_rate REAL",
+    "ALTER TABLE expenses ADD COLUMN tickets_ready TEXT",
 ]
 
 
