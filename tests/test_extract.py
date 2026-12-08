@@ -60,3 +60,31 @@ def test_concert_fields():
     assert r["event_date"] == "2027-03-14" and r["quantity"] == 2
     assert r["amount_ttc"] == 156.4 and r["category"] == "Billetterie"
     assert r["date"] == "2026-12-04"
+
+
+TM_FR_PDF = """Billet n°1
+CECI N'EST PAS UN BILLET / THIS IS NOT A TICKET
+Ne permet pas l' accès au concert / Does not allow access to the concert
+3 jours avant le concert
+U2:THE GREATEST SHOW ON EARTH WORLD TOUR - STADE DE FRANCE - ST DENIS
+MERCREDI 5 MAI 2027
+CARRE OR
+463963413 1234567890 06/11/26 13:34
+Nom : X
+Billet n°2
+CECI N'EST PAS UN BILLET / THIS IS NOT A TICKET
+U2:THE GREATEST SHOW ON EARTH WORLD TOUR - STADE DE FRANCE - ST DENIS
+MERCREDI 5 MAI 2027
+CARRE OR
+463963413 1234567891 06/11/26 13:34
+"""
+
+
+def test_ticketmaster_fr_pdf():
+    body = "Confirmation de votre commande 463963413\nMontant total : 500,99 €\n\n"
+    r = extract.extract_rules(body + TM_FR_PDF, "Confirmation de votre commande 463963413",
+                              '"Ticketmaster.fr" <emailservice@ticketmaster.fr>', "2026-11-06")
+    assert r["quantity"] == 2 and r["amount_ttc"] == 500.99
+    assert r["event_date"] == "2027-05-05" and r["date"] == "2026-11-06"
+    assert r["event_name"].startswith("U2 : The Greatest Show") and "Stade De France" in r["event_name"]
+    assert len(r["seats"]) == 2 and r["seats"][0]["categorie"] == "CARRE OR"

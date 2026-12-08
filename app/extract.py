@@ -254,6 +254,23 @@ def extract_rules(text: str, subject: str = "", sender: str = "", email_date: Op
     if not purchase_date or (email_date and purchase_date > email_date):
         purchase_date = email_date or purchase_date
     seat_list = seats_mod.extract_seats(full)
+    # Ticketmaster.fr (PDF « Billet n°1, n°2… ») : « ARTISTE - SALLE - VILLE », puis la date, puis la catégorie
+    n_billets = len(set(re.findall(r"(?im)^\s*billet\s*n[°o]\s*(\d{1,3})\b", full)))
+    mtm = re.search(r"(?im)^[ \t]*([^\n]{4,150}?\s-\s[^\n]{2,120})\n\s*((?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)"
+                    r"\s+\d{1,2}(?:er)?\s+[a-zéèûô]+\s+\d{4})[^\n]*\n\s*([^\n]{2,60})", full)
+    if mtm:
+        parts = [x.strip() for x in mtm.group(1).split(" - ")]
+        event = re.sub(r"\s*:\s*", " : ", " - ".join(parts[:2]))
+        if event.isupper():
+            event = " ".join(w if len(w) <= 3 and w.isalnum() and any(ch.isdigit() for ch in w) else w.capitalize()
+                             for w in event.split(" "))
+        event_date = find_date(mtm.group(2)) or event_date
+        cat_tm = mtm.group(3).strip()
+        if not seat_list and n_billets and not re.match(r"^\d", cat_tm):
+            seat_list = [{"categorie": cat_tm, "bloc": None, "rang": None, "place": None, "porte": None}
+                         for _ in range(min(n_billets, 40))]
+    if n_billets:
+        qty = n_billets
     if not seat_list:
         # Ticketmaster UK : « 2 x Primary Entry + Premium Bundle - 3rd Release   £343.90 » sans bloc ni siège
         mc = re.search(r"(?im)^\s*(\d{1,2})\s*x\s+([^\n£$€]{4,80}?)\s*[£$€]\s?\d", full)

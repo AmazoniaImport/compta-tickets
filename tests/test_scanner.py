@@ -119,3 +119,21 @@ def test_gmail_tous_les_messages():
             return "OK", [b'(\\HasNoChildren) "/" "INBOX"', b'(\\All \\HasNoChildren) "/" "[Gmail]/Tous les messages"']
     assert imap_sync._scan_folder(I(), {"host": "imap.gmail.com", "folder": "INBOX"}) == "[Gmail]/Tous les messages"
     assert imap_sync._scan_folder(I(), {"host": "imap.fastmail.com", "folder": "INBOX"}) == "INBOX"
+
+
+def test_une_ligne_par_mail_et_pas_de_doublon(monkeypatch):
+    db.init()
+    with db.get() as c:
+        c.execute("INSERT INTO accounts (label, host, port, username, password_enc, folder) VALUES ('t','h',993,'u','x','INBOX')")
+        acc = c.execute("SELECT MAX(id) FROM accounts").fetchone()[0]
+    texts = {"billet.pdf": "E-BILLET Commande n° 777123 Total : 150,00 €", "CGV.pdf": "Conditions générales de vente ... Total 150,00 €"}
+    monkeypatch.setattr(imap_sync, "pdf_to_text", lambda data: texts[data.decode()])
+    def msg(mid, subject):
+        return {"message_id": mid, "subject": subject, "from": "Ticketmaster <noreply@ticketmaster.fr>", "to": "a@x.fr",
+                "date": "2026-11-02", "body": "Confirmation de votre commande 777123",
+                "attachments": [{"name": n, "type": "application/pdf", "data": n.encode()} for n in texts]}
+    with db.get() as c:
+        n1 = imap_sync.process_message(c, acc, msg("<o1@x>", "Confirmation de votre commande 777123"), "Billetterie")
+        n2 = imap_sync.process_message(c, acc, msg("<f1@x>", "Fwd: Confirmation de votre commande 777123"), "Billetterie")
+        rows = c.execute("SELECT attachment FROM expenses WHERE account_id=?", (acc,)).fetchall()
+    assert (n1, n2) == (1, 0) and len(rows) == 1 and "billet" in rows[0][0]

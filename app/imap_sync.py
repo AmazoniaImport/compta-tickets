@@ -111,6 +111,17 @@ def matches_rules(subject: str, rules: list[str]) -> bool:
     return any(r.lower() in low for r in rules)
 
 
+ANNEX = re.compile(r"conditions? g[ée]n[ée]rales|\bcgv\b|terms (and|&) conditions|general terms|politique de confidentialit|privacy policy|r[eè]glement int[ée]rieur", re.I)
+
+
+def is_annex_pdf(name: str, text: str) -> bool:
+    """CGV, conditions générales, règlement… : PDF joint qui n'est ni un billet ni une facture."""
+    if ANNEX.search(name or ""):
+        return True
+    head = (text or "")[:1500]
+    return bool(ANNEX.search(head)) and not re.search(r"\b(billet|e-?ticket|ticket|facture|invoice|re[çc]u|receipt)\b", (name or ""), re.I)
+
+
 def process_message(conn, account_id: int, m: dict, force_category: str | None = None) -> int:
     """Crée les dépenses pour un e-mail. Renvoie le nombre de dépenses créées.
 
@@ -124,11 +135,20 @@ def process_message(conn, account_id: int, m: dict, force_category: str | None =
     pdfs = [a for a in m["attachments"] if a["type"] == "application/pdf" or a["name"].lower().endswith(".pdf")]
     sources = []
     if pdfs:
+        # Une seule dépense par e-mail : le texte de tous les PDF utiles (billet, facture) est lu ensemble.
+        # Les conditions générales de vente et autres annexes sont écartées.
+        useful = []
         for a in pdfs:
             pdf_text = pdf_to_text(a["data"])
-            # PDF scanné (sans texte) : on le transmet tel quel à l'IA si elle est activée
-            sources.append((m["body"] + "\n\n" + pdf_text, _save_attachment(account_id, a),
-                            None if pdf_text.strip() else a["data"], "application/pdf"))
+            if is_annex_pdf(a["name"], pdf_text):
+                continue
+            useful.append((a, pdf_text))
+        if not useful:
+            useful = [(pdfs[0], "")]
+        main_pdf, main_text = useful[0]
+        all_text = "\n\n".join(t for _, t in useful)
+        sources.append((m["body"] + "\n\n" + all_text, _save_attachment(account_id, main_pdf),
+                        None if all_text.strip() else main_pdf["data"], "application/pdf"))
     else:
         img = next((a for a in m["attachments"] if a["type"].startswith("image/") and len(a["data"]) > 20_000), None)
         sources.append((m["body"], _save_attachment(account_id, img) if img else None,
@@ -143,6 +163,10 @@ def process_message(conn, account_id: int, m: dict, force_category: str | None =
                 continue
             if data.get("amount_ttc") is None and not att:
                 continue  # pas de montant ni de pièce : on ignore
+        if data.get("invoice_number") and conn.execute(
+                "SELECT 1 FROM expenses WHERE invoice_number=? AND status!='ignore' AND message_id!=?",
+                (data["invoice_number"], m["message_id"])).fetchone():
+            continue  # même commande déjà importée (ex. e-mail d'origine + transfert « Fwd: »)
         cur = conn.execute(
             """INSERT OR IGNORE INTO expenses
                (account_id, message_id, email_subject, email_from, email_to, date, vendor, amount_ttc, amount_ht,
