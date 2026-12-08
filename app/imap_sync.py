@@ -131,6 +131,8 @@ def process_message(conn, account_id: int, m: dict, force_category: str | None =
         if not explicit:
             return 0  # effacé par Math : la relève automatique ne le réimporte pas
         conn.execute("DELETE FROM deleted_messages WHERE account_id=? AND message_id=?", (account_id, m["message_id"]))
+    if not explicit and is_bank(m["from"], m["subject"]):
+        return 0  # banque : jamais une dépense de billetterie
     # E-mails de revente : jamais une dépense d'achat
     kind = extract.mail_kind(m["subject"], m["body"])
     if kind == "sale":
@@ -279,6 +281,31 @@ NOISE = re.compile(r"welcome to|bienvenue|calendrier de l|newsletter|password|mo
                    r"mis(es)? en vente|offre|promo|-\d+ ?%|newsletter|verify|v[ée]rifi", re.I)
 
 
+BANK_SENDER = re.compile(r"soci[ée]t[ée]\s*g[ée]n[ée]rale|societegenerale|[@.]sg\.fr|particuliers\.sg|^\W*sg\W|\bsg\s*(?:<|$)|"
+                         r"bnp\s*paribas|bnpparibas|cr[ée]dit\s*agricole|credit-agricole|\blcl\b|boursorama|boursobank|revolut|"
+                         r"\bqonto\b|\bshine\b|\bn26\b|caisse\s*d.?[ée]pargne|caisse-epargne|banque\s*populaire|banquepopulaire|"
+                         r"banque\s*postale|labanquepostale|\bhsbc\b|\bwise\.com|\blydia\b|sumeria|fortuneo|hello\s*bank|monabanq|"
+                         r"cr[ée]dit\s*mutuel|creditmutuel|\bcic\.fr|americanexpress|\bbanque\b|\bbank\b", re.I)
+BANK_SUBJECT = re.compile(r"relev[ée]s?\s+de\s+compte|e-?relev[ée]|virement|pr[ée]l[èe]vement|op[ée]ration\s+(?:carte|bancaire)|"
+                          r"alerte\s+(?:solde|compte|carte)|votre\s+(?:carte|compte)\s+bancaire|code\s+de\s+s[ée]curit[ée]|"
+                          r"authentification|3d\s*secure|\bsolde\b|d[ée]couvert|bank\s+statement|card\s+payment", re.I)
+
+
+def is_bank(sender: str, subject: str = "") -> bool:
+    """Mails de banque (SG, BNP, Revolut…) ou de relevé/opération bancaire : jamais un achat de billet."""
+    return bool(BANK_SENDER.search(sender or "") or BANK_SUBJECT.search(subject or ""))
+
+
+def purge_banks() -> list[tuple]:
+    """Efface les dépenses déjà importées depuis un mail de banque. Renvoie (id, expéditeur, sujet) des lignes effacées."""
+    with db.get() as c:
+        rows = [(r["id"], r["email_from"], r["email_subject"]) for r in
+                c.execute("SELECT id, email_from, email_subject FROM expenses WHERE account_id IS NOT NULL")
+                if is_bank(r["email_from"], r["email_subject"])]
+    db.delete_expenses([r[0] for r in rows])
+    return rows
+
+
 def is_noise(subject: str) -> bool:
     """Sujets qui ne sont jamais des achats de billets (pubs, comptes, suivi de colis)."""
     return bool(NOISE.search(subject or ""))
@@ -345,7 +372,7 @@ def scan(account_id: int, subjects: list[str], since: str | None = None, before:
             except Exception:
                 d = None
             mid = h.get("Message-ID") or ""
-            if is_noise(_dh(h.get("Subject"))):
+            if is_noise(_dh(h.get("Subject"))) or is_bank(_dh(h.get("From")), _dh(h.get("Subject"))):
                 total -= 1
                 continue
             items.append({"uid": uid, "subject": _dh(h.get("Subject")), "from": _dh(h.get("From")),

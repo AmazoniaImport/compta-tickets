@@ -85,3 +85,17 @@ def test_alertes_discord(monkeypatch):
     assert "Vendu" in sent[0] and "J-12" in sent[0]
     assert alerts.run(today="2026-12-08")["sent"] == 0  # une seule fois
     assert alerts.run(today="2026-12-14")["sent"] == 1  # passe à J-6
+
+
+def test_banques_ecartees():
+    from app import imap_sync
+    assert imap_sync.is_bank("SG <noreply@particuliers.sg.fr>", "Votre opération carte")
+    assert imap_sync.is_bank("Société Générale <info@societegenerale.fr>", "Paiement de 120,00 €")
+    assert imap_sync.is_bank("Revolut <no-reply@revolut.com>", "Payment")
+    assert imap_sync.is_bank("x <a@b.fr>", "Votre relevé de compte")
+    assert not imap_sync.is_bank("Ticketmaster UK <customer_support@email.ticketmaster.co.uk>", "You're in! Your American Express presents BST order confirmation")
+    assert not imap_sync.is_bank("viagogo <automated@viagogo.com>", "Vente confirmée")
+    m = {"message_id": "<sg@x>", "subject": "Paiement par carte", "from": "SG <alertes@sg.fr>", "to": "x",
+         "date": "2026-12-08", "body": "Paiement carte 45,00 € chez TICKETMASTER", "attachments": []}
+    with db.get() as c:
+        assert imap_sync.process_message(c, 1, m) == 0
