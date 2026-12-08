@@ -137,3 +137,11 @@ def test_une_ligne_par_mail_et_pas_de_doublon(monkeypatch):
         n2 = imap_sync.process_message(c, acc, msg("<f1@x>", "Fwd: Confirmation de votre commande 777123"), "Billetterie")
         rows = c.execute("SELECT attachment FROM expenses WHERE account_id=?", (acc,)).fetchall()
     assert (n1, n2) == (1, 0) and len(rows) == 1 and "billet" in rows[0][0]
+
+
+def test_cgv_et_numero_dans_le_sujet():
+    from app import extract
+    assert imap_sync.is_annex_pdf("15264418b24f4c52__CGV_defaut.pdf", "")
+    assert not imap_sync.is_annex_pdf("eTicket_463963413.pdf", "Billet n°1")
+    assert extract._order_from_subject("Fwd: Order Confirmation 451899977") == "451899977"
+    assert extract._order_from_subject("Confirmation de votre commande 459878875") == "459878875"

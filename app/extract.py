@@ -156,6 +156,12 @@ def vendor_from_sender(sender: str) -> str:
 
 
 
+def _order_from_subject(subject):
+    """« Order Confirmation 451899977 », « Confirmation de votre commande 459878875 »."""
+    m = re.search(r"(?:commande|order|booking|r[ée]servation)\D{0,25}?(\d[\d/-]{5,14}\w*)", subject or "", re.I)
+    return m.group(1) if m else None
+
+
 def short_event(name):
     """« AMERICAN EXPRESS PRESENTS BST HYDE PARK - CELINE DION » -> « Celine Dion BST Hyde Park »."""
     if not name:
@@ -296,7 +302,7 @@ def extract_rules(text: str, subject: str = "", sender: str = "", email_date: Op
         "vat_rate": rate,
         "currency": currency,
         "category": guess_category(f"{vendor} {full}"),
-        "invoice_number": inv.group(1) if inv else None,
+        "invoice_number": inv.group(1) if inv else _order_from_subject(subject),
         "payment_method": pay,
         "engine": "regles",
     }

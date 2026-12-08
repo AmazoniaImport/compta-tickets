@@ -111,7 +111,7 @@ def matches_rules(subject: str, rules: list[str]) -> bool:
     return any(r.lower() in low for r in rules)
 
 
-ANNEX = re.compile(r"conditions? g[ée]n[ée]rales|\bcgv\b|terms (and|&) conditions|general terms|politique de confidentialit|privacy policy|r[eè]glement int[ée]rieur", re.I)
+ANNEX = re.compile(r"conditions? g[ée]n[ée]rales|(?<![a-z])cgv(?![a-z])|terms (and|&) conditions|general terms|politique de confidentialit|privacy policy|r[eè]glement int[ée]rieur", re.I)
 
 
 def is_annex_pdf(name: str, text: str) -> bool:
