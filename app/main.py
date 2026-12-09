@@ -531,7 +531,7 @@ def scanner_run(request: Request, account_id: int = Form(...), subjects: str = F
 async def scanner_import(request: Request):
     form = await request.form()
     account_id = int(form.get("account_id"))
-    uids = [int(u) for u in form.getlist("uids") if str(u).isdigit()]
+    uids = [str(u) for u in form.getlist("uids") if re.match(r"^\d+(@.+)?$", str(u))]
     if uids:
         db.set_setting("last_import", f"Import de {len(uids)} e-mail(s) en cours…")
         _background(imap_sync.import_uids, account_id, uids, form.get("category") or "Billetterie")

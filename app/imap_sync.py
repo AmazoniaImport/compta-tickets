@@ -331,6 +331,41 @@ def _scan_folder(imap, acc) -> str:
     return acc["folder"]
 
 
+SKIP_FLAGS = ("\\Trash", "\\Junk", "\\Drafts", "\\Sent", "\\Noselect", "\\NonExistent")
+SKIP_NAMES = re.compile(r"trash|corbeille|junk|spam|ind[ée]sirable|drafts?|brouillon|sent|envoy[ée]|deleted|supprim", re.I)
+
+
+def _scan_folders(imap, acc) -> list[str]:
+    """Dossiers où chercher : Gmail → « Tous les messages » ; autres boîtes → le dossier réglé puis tous les
+    autres (Archive, sous-dossiers…), sauf corbeille, spam, brouillons et envoyés."""
+    first = _scan_folder(imap, acc)
+    if "gmail" in (acc["host"] or "") or "googlemail" in (acc["host"] or ""):
+        return [first]
+    out = [first]
+    try:
+        typ, boxes = imap.list()
+        for b in boxes or []:
+            line = b.decode("utf-8", "replace") if isinstance(b, bytes) else str(b)
+            m = re.match(r'\((?P<flags>[^)]*)\)\s+(?:"[^"]*"|NIL)\s+(?P<name>.+)$', line)
+            if not m:
+                continue
+            name = m.group("name").strip()
+            name = name[1:-1] if name.startswith('"') and name.endswith('"') else name
+            if any(f.lower() in m.group("flags").lower() for f in SKIP_FLAGS) or SKIP_NAMES.search(name) or name in out:
+                continue
+            out.append(name)
+    except Exception:
+        pass
+    return out
+
+
+def _split_uid(v) -> tuple[str | None, int]:
+    """« 123 » (dossier par défaut) ou « 123@Archive »."""
+    v = str(v)
+    uid, _, folder = v.partition("@")
+    return (folder or None), int(uid)
+
+
 def scan(account_id: int, subjects: list[str], since: str | None = None, before: str | None = None,
          sender: str = "", limit: int = 500) -> dict:
     """Cherche les e-mails dont le sujet contient l'un des termes. Ne modifie rien, renvoie un aperçu."""
@@ -343,49 +378,54 @@ def scan(account_id: int, subjects: list[str], since: str | None = None, before:
     try:
         imap = imaplib.IMAP4_SSL(acc["host"], acc["port"], timeout=60)
         imap.login(acc["username"], crypto.decrypt(acc["password_enc"]))
-        folder = _scan_folder(imap, acc)
-        typ, _ = imap.select(f'"{folder}"', readonly=True)
-        if typ != "OK":
-            raise RuntimeError(f"Dossier introuvable : {folder}")
-        found: set[int] = set()
-        for term in subjects:
-            found |= _search_term(imap, "SUBJECT", term)
-        if sender:
-            found &= _search_term(imap, "FROM", sender)
-        if since or before:
-            crit = []
-            if since:
-                crit += ["SINCE", datetime.fromisoformat(since).strftime("%d-%b-%Y")]
-            if before:
-                crit += ["BEFORE", (datetime.fromisoformat(before) + timedelta(days=1)).strftime("%d-%b-%Y")]
-            typ, data = imap.uid("SEARCH", None, *crit)
-            found &= {int(u) for u in (data[0] or b"").split()} if typ == "OK" else set()
-        uids = sorted(found, reverse=True)
-        total = len(uids)
-        items = []
-        for uid in uids[:limit]:
-            typ, msg_data = imap.uid("FETCH", str(uid), "(BODY.PEEK[HEADER.FIELDS (SUBJECT FROM DATE MESSAGE-ID TO)])")
-            raw = next((p[1] for p in msg_data if isinstance(p, tuple)), None)
-            if not raw:
+        folders = _scan_folders(imap, acc)
+        items, total = [], 0
+        for fi, folder in enumerate(folders):
+            typ, _ = imap.select(f'"{folder}"', readonly=True)
+            if typ != "OK":
+                if fi == 0:
+                    raise RuntimeError(f"Dossier introuvable : {folder}")
                 continue
-            h = email.message_from_bytes(raw)
-            try:
-                d = parsedate_to_datetime(h.get("Date")).date().isoformat()
-            except Exception:
-                d = None
-            mid = h.get("Message-ID") or ""
-            if is_noise(_dh(h.get("Subject"))) or is_bank(_dh(h.get("From")), _dh(h.get("Subject"))):
-                total -= 1
-                continue
-            items.append({"uid": uid, "subject": _dh(h.get("Subject")), "from": _dh(h.get("From")),
-                          "to": _addr_only(_dh(h.get("To"))), "date": d, "already": mid in known, "deleted": mid in deleted})
+            found: set[int] = set()
+            for term in subjects:
+                found |= _search_term(imap, "SUBJECT", term)
+            if sender:
+                found &= _search_term(imap, "FROM", sender)
+            if found and (since or before):
+                crit = []
+                if since:
+                    crit += ["SINCE", datetime.fromisoformat(since).strftime("%d-%b-%Y")]
+                if before:
+                    crit += ["BEFORE", (datetime.fromisoformat(before) + timedelta(days=1)).strftime("%d-%b-%Y")]
+                typ, data = imap.uid("SEARCH", None, *crit)
+                found &= {int(u) for u in (data[0] or b"").split()} if typ == "OK" else set()
+            uids = sorted(found, reverse=True)
+            total += len(uids)
+            for uid in uids[:max(0, limit - len(items))]:
+                typ, msg_data = imap.uid("FETCH", str(uid), "(BODY.PEEK[HEADER.FIELDS (SUBJECT FROM DATE MESSAGE-ID TO)])")
+                raw = next((p[1] for p in msg_data if isinstance(p, tuple)), None)
+                if not raw:
+                    continue
+                h = email.message_from_bytes(raw)
+                try:
+                    d = parsedate_to_datetime(h.get("Date")).date().isoformat()
+                except Exception:
+                    d = None
+                mid = h.get("Message-ID") or ""
+                if is_noise(_dh(h.get("Subject"))) or is_bank(_dh(h.get("From")), _dh(h.get("Subject"))):
+                    total -= 1
+                    continue
+                items.append({"uid": str(uid) if fi == 0 else f"{uid}@{folder}", "folder": folder if fi else None,
+                              "subject": _dh(h.get("Subject")), "from": _dh(h.get("From")),
+                              "to": _addr_only(_dh(h.get("To"))), "date": d, "already": mid in known, "deleted": mid in deleted})
+        items.sort(key=lambda i: i["date"] or "", reverse=True)
         imap.logout()
         return {"items": items, "total": total}
     except Exception as e:
         return {"error": str(e), "items": []}
 
 
-def import_uids(account_id: int, uids: list[int], category: str = "Billetterie") -> dict:
+def import_uids(account_id: int, uids: list, category: str = "Billetterie") -> dict:
     """Importe les e-mails choisis dans le scanner, sans repasser par la détection automatique."""
     stats = {"lus": 0, "depenses": 0}
     with db.get() as conn:
@@ -393,8 +433,14 @@ def import_uids(account_id: int, uids: list[int], category: str = "Billetterie")
         try:
             imap = imaplib.IMAP4_SSL(acc["host"], acc["port"], timeout=60)
             imap.login(acc["username"], crypto.decrypt(acc["password_enc"]))
-            imap.select(f'"{_scan_folder(imap, acc)}"', readonly=True)
-            for uid in uids:
+            default = _scan_folder(imap, acc)
+            current = None
+            for v in sorted(uids, key=lambda v: _split_uid(v)[0] or ""):
+                folder, uid = _split_uid(v)
+                folder = folder or default
+                if folder != current:
+                    imap.select(f'"{folder}"', readonly=True)
+                    current = folder
                 typ, msg_data = imap.uid("FETCH", str(uid), "(BODY.PEEK[])")
                 raw = next((p[1] for p in msg_data if isinstance(p, tuple)), None)
                 if raw:
@@ -410,6 +456,17 @@ def import_uids(account_id: int, uids: list[int], category: str = "Billetterie")
 
 
 # ---------- Relecture d'une dépense déjà importée ----------
+
+def _fetch_anywhere(imap, acc, message_id: str):
+    """Cherche le mail dans le dossier réglé puis dans les autres (Archive…)."""
+    for folder in _scan_folders(imap, acc):
+        if imap.select(f'"{folder}"', readonly=True)[0] != "OK":
+            continue
+        raw = _fetch_by_message_id(imap, message_id)
+        if raw:
+            return raw
+    return None
+
 
 def _fetch_by_message_id(imap, message_id: str):
     mid = message_id.strip()
@@ -447,7 +504,7 @@ def reextract(expense_ids: list[int]) -> dict:
                 stats["error"] = str(e)
                 continue
             for r in items:
-                raw = _fetch_by_message_id(imap, r["message_id"])
+                raw = _fetch_by_message_id(imap, r["message_id"]) or _fetch_anywhere(imap, acc, r["message_id"])
                 if not raw:
                     stats["introuvables"] += 1
                     continue
@@ -535,8 +592,7 @@ def fetch_original(expense_id: int):
     try:
         imap = imaplib.IMAP4_SSL(acc["host"], acc["port"], timeout=60)
         imap.login(acc["username"], crypto.decrypt(acc["password_enc"]))
-        imap.select(f'"{_scan_folder(imap, acc)}"', readonly=True)
-        raw = _fetch_by_message_id(imap, r["message_id"])
+        raw = _fetch_anywhere(imap, acc, r["message_id"])
         imap.logout()
     except Exception as e:
         return None, f"Connexion à la boîte impossible : {e}"

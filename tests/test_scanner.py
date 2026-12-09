@@ -64,9 +64,9 @@ def test_scan_and_import(monkeypatch):
         aid = c.execute("SELECT last_insert_rowid()").fetchone()[0]
     r = imap_sync.scan(aid, ["billets", "Réservation"], "2026-01-01", None, "")
     assert r.get("error") is None, r
-    assert sorted(i["uid"] for i in r["items"]) == [1, 2, 4]
+    assert sorted(i["uid"] for i in r["items"]) == ["1", "2", "4"]
     r2 = imap_sync.scan(aid, ["billets"], None, None, "dice")
-    assert [i["uid"] for i in r2["items"]] == [2]
+    assert [i["uid"] for i in r2["items"]] == ["2"]
     s = imap_sync.import_uids(aid, [1, 2, 4])
     assert s == {"lus": 3, "depenses": 3}, s
     with db.get() as c:
@@ -145,3 +145,42 @@ def test_cgv_et_numero_dans_le_sujet():
     assert not imap_sync.is_annex_pdf("eTicket_463963413.pdf", "Billet n°1")
     assert extract._order_from_subject("Fwd: Order Confirmation 451899977") == "451899977"
     assert extract._order_from_subject("Confirmation de votre commande 459878875") == "459878875"
+
+
+def test_scan_tous_les_dossiers(monkeypatch):
+    """Fastmail : un mail rangé dans Archive est trouvé et importé ; corbeille et spam sont ignorés."""
+    from email.message import EmailMessage
+    m = EmailMessage(); m["From"] = "Ticketmaster <no-reply@email.ticketmaster.co.uk>"; m["To"] = "ohm.setts.1d@icloud.com"
+    m["Subject"] = "You're in! Your TYSON FURY V ANTHONY JOSHUA ticket confirmation"; m["Date"] = "Fri, 09 Oct 2026 10:00:00 +0100"
+    m["Message-ID"] = "<fury@x>"; m.set_content("Order number: 12-34567/LON\nTYSON FURY V ANTHONY JOSHUA\nFri 11 Dec 2026\nTotal £150.00")
+    raw = m.as_bytes()
+    boxes = {"INBOX": {}, "Archive": {7: raw}, "Trash": {9: raw}}
+
+    class Multi:
+        def __init__(self, *a, **k): self.cur = None
+        def login(self, u, p): pass
+        def logout(self): pass
+        def list(self):
+            return "OK", [b'(\\HasNoChildren) "/" INBOX', b'(\\HasNoChildren \\Archive) "/" Archive', b'(\\HasNoChildren \\Trash) "/" Trash']
+        def select(self, f, readonly=False):
+            self.cur = f.strip('"'); return ("OK", [b"1"]) if self.cur in boxes else ("NO", [b""])
+        def uid(self, cmd, *args):
+            mails = boxes[self.cur]
+            if cmd == "SEARCH":
+                args = [a for a in args if a is not None]
+                if args[:2] == ["CHARSET", "UTF-8"]:
+                    return "OK", [" ".join(str(u) for u in mails).encode()]
+                if args[0] == "SUBJECT":
+                    return "OK", [" ".join(str(u) for u, r in mails.items() if args[1].strip('"').lower() in r.decode().lower()).encode()]
+                return "OK", [" ".join(str(u) for u in mails).encode()]
+            return "OK", [(b"x", mails[int(args[0])]), b")"]
+
+    monkeypatch.setattr(imap_sync.imaplib, "IMAP4_SSL", Multi)
+    from app import fx as _fx; monkeypatch.setattr(_fx, "rate_to_eur", lambda c, d: (1.2, True), raising=False)
+    with db.get() as c:
+        c.execute("INSERT INTO accounts (label, host, port, username, password_enc, folder) VALUES ('f','imap.fastmail.com',993,'u',?,'INBOX')", (crypto.encrypt("p"),))
+        aid = c.execute("SELECT max(id) FROM accounts").fetchone()[0]
+    r = imap_sync.scan(aid, ["Fury"])
+    assert [i["uid"] for i in r["items"]] == ["7@Archive"] and r["items"][0]["folder"] == "Archive"
+    st = imap_sync.import_uids(aid, ["7@Archive"])
+    assert st["depenses"] == 1, st

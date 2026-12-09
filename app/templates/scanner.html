@@ -41,7 +41,7 @@
       <tbody>{% for it in result['items'] %}<tr class="{{ 'ignore' if it.already }}">
         <td><input type="checkbox" name="uids" value="{{ it.uid }}" {{ 'disabled' if it.already else ('' if it.deleted else 'checked') }} style="width:auto;min-height:auto"></td>
         <td style="white-space:nowrap">{{ it.date|fdate }}</td>
-        <td><div class="cell-main">{{ it.subject }}</div><div class="cell-sub">{{ it.to }}</div></td>
+        <td><div class="cell-main">{{ it.subject }}</div><div class="cell-sub">{{ it.to }}{% if it.folder %} · dossier {{ it.folder }}{% endif %}</div></td>
         <td class="hide-m cell-sub">{{ it.from }}</td>
         <td>{% if it.already %}<span class="pill good">déjà importé</span>{% elif it.deleted %}<span class="pill">supprimé</span>{% endif %}</td></tr>{% endfor %}</tbody>
     </table></div>
